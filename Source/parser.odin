@@ -287,33 +287,85 @@ parse_proc :: proc(parser: ^Parser) -> ^types.SDL_Proc {
 }
 
 // ---------------------------------------------------------------------------
+// File block declaration
+// ---------------------------------------------------------------------------
+
+// parse_file_block parses one `file "Name" { (struct|enum|proc)* }` block.
+// The quoted string literal following 'file' becomes the output file name for
+// this block.  All declarations inside the block are parsed using the same
+// parse_struct, parse_enum, and parse_proc helpers used elsewhere.
+// Unknown keywords inside the body record an error and consume one token
+// (panic-mode error recovery) before attempting to continue.
+@(private = "file")
+parse_file_block :: proc(parser: ^Parser) -> ^types.SDL_File_Block {
+    loc := peek(parser).loc
+    expect(parser, .Kw_File)
+
+    name_token, _ := expect(parser, .String_Literal)
+    expect(parser, .LBrace)
+
+    file_block := new(types.SDL_File_Block, parser.alloc)
+    file_block.loc     = loc
+    file_block.name    = name_token.text
+    file_block.structs = make([dynamic]^types.SDL_Struct, parser.alloc)
+    file_block.enums   = make([dynamic]^types.SDL_Enum,   parser.alloc)
+    file_block.procs   = make([dynamic]^types.SDL_Proc,   parser.alloc)
+
+    for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
+        #partial switch peek(parser).kind {
+        case .Kw_Struct: append(&file_block.structs, parse_struct(parser))
+        case .Kw_Enum:   append(&file_block.enums,   parse_enum(parser))
+        case .Kw_Proc:   append(&file_block.procs,   parse_proc(parser))
+        case:
+            append(&parser.errors, fmt.aprintf(
+                "%s:%d:%d: unexpected token '%s' inside file block",
+                peek(parser).loc.file, peek(parser).loc.line, peek(parser).loc.col, peek(parser).text,
+                allocator = parser.alloc,
+            ))
+            advance(parser)
+        }
+    }
+    expect(parser, .RBrace)
+    return file_block
+}
+
+// ---------------------------------------------------------------------------
 // Module declaration
 // ---------------------------------------------------------------------------
 
-// parse_module parses one `module Name { (struct|enum|proc)* }` block.
-// Unknown keywords inside the body record an error and consume one token
+// parse_module parses one `module Name "lib_path" { file_block* }` block.
+// The optional quoted string literal after the module name becomes the
+// foreign library path used by the Odin emitter for `foreign import`
+// declarations.  When absent, `lib_path` is left as an empty string.
+// Each module contains one or more `file "Name" { ... }` blocks that group
+// declarations destined for the same output file.
+// Unknown tokens inside the body record an error and consume one token
 // (panic-mode error recovery) so the parser can attempt to continue with
 // the next declaration rather than getting stuck in an infinite loop.
-@(private="file")
+@(private = "file")
 parse_module :: proc(parser: ^Parser) -> ^types.SDL_Module {
     loc := peek(parser).loc
     expect(parser, .Kw_Module)
 
     name_token, _ := expect(parser, .Identifier)
+
+    lib_path := ""
+    if peek(parser).kind == .String_Literal {
+        lib_token := advance(parser)
+        lib_path   = lib_token.text
+    }
+
     expect(parser, .LBrace)
 
     sdl_module := new(types.SDL_Module, parser.alloc)
-    sdl_module.loc     = loc
-    sdl_module.name    = name_token.text
-    sdl_module.structs = make([dynamic]^types.SDL_Struct, parser.alloc)
-    sdl_module.enums   = make([dynamic]^types.SDL_Enum,   parser.alloc)
-    sdl_module.procs   = make([dynamic]^types.SDL_Proc,   parser.alloc)
+    sdl_module.loc         = loc
+    sdl_module.name        = name_token.text
+    sdl_module.lib_path    = lib_path
+    sdl_module.file_blocks = make([dynamic]^types.SDL_File_Block, parser.alloc)
 
     for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
         #partial switch peek(parser).kind {
-        case .Kw_Struct: append(&sdl_module.structs, parse_struct(parser))
-        case .Kw_Enum:   append(&sdl_module.enums,   parse_enum(parser))
-        case .Kw_Proc:   append(&sdl_module.procs,   parse_proc(parser))
+        case .Kw_File: append(&sdl_module.file_blocks, parse_file_block(parser))
         case:
             append(&parser.errors, fmt.aprintf(
                 "%s:%d:%d: unexpected token '%s' inside module",

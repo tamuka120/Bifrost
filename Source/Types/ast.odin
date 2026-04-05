@@ -2,14 +2,15 @@
 // All Abstract Syntax Tree (AST) node types for the Bifrost SDL format.
 //
 // The SDL grammar is:
-//   file   = module*
-//   module = 'module' IDENT '{' (struct | enum | proc)* '}'
-//   struct = 'struct' IDENT '{' field* '}'
-//   field  = IDENT ':' type ';'
-//   enum   = 'enum'   IDENT '{' variant* '}'
-//   variant= IDENT ('=' INT_LIT)? ';'
-//   proc   = 'proc'   IDENT '(' param (',' param)* ')' ('->' type)? ';'
-//   type   = IDENT | '^' type | '[' INT_LIT ']' type | '[' ']' type
+//   file       = module*
+//   module     = 'module' IDENT '{' file_block* '}'
+//   file_block = 'file'   STRING_LIT '{' (struct | enum | proc)* '}'
+//   struct     = 'struct' IDENT '{' field* '}'
+//   field      = IDENT ':' type ';'
+//   enum       = 'enum'   IDENT '{' variant* '}'
+//   variant    = IDENT ('=' INT_LIT)? ';'
+//   proc       = 'proc'   IDENT '(' param (',' param)* ')' ('->' type)? ';'
+//   type       = IDENT | '^' type | '[' INT_LIT ']' type | '[' ']' type
 //
 // Every node stores a Source_Loc so that error messages can be attributed
 // back to an exact position in the original SDL source file.
@@ -40,12 +41,30 @@ SDL_File :: struct {
     modules: [dynamic]^SDL_Module,
 }
 
-// SDL_Module corresponds to one  `module Foo { ... }`  block in the SDL source.
-// A module groups related structs, enums, and proc signatures under a single
-// namespace.  Each module becomes one output file pair  (foo.odin + foo.hpp).
+// SDL_Module corresponds to one  `module Foo "system:Foo.lib" { ... }`  block in the SDL source.
+// A module is subdivided into named file blocks; each block becomes its own
+// output file written directly into the output directory.
+// `lib_path` is the foreign library specifier used in the emitted
+// `foreign import` declaration (e.g. "system:Core.lib").
 SDL_Module :: struct {
+    loc:         Source_Loc,
+    name:        string,                   // the identifier after the 'module' keyword
+    lib_path:    string,                   // the quoted library path after the module name
+    file_blocks: [dynamic]^SDL_File_Block, // ordered list of file blocks inside the module
+}
+
+// ---------------------------------------------------------------------------
+// File block
+// ---------------------------------------------------------------------------
+
+// SDL_File_Block corresponds to one  `file "Name" { ... }`  entry inside a module.
+// Each block is emitted as its own output file — `Name.odin` and `Name.hpp` —
+// within the module's output subdirectory.  All file blocks in the same module
+// share the same Odin package name (the lower-cased module name), so they are
+// automatically visible to each other without requiring an import.
+SDL_File_Block :: struct {
     loc:     Source_Loc,
-    name:    string,             // the identifier after the 'module' keyword
+    name:    string,              // the string literal between 'file' and '{'
     structs: [dynamic]^SDL_Struct,
     enums:   [dynamic]^SDL_Enum,
     procs:   [dynamic]^SDL_Proc,

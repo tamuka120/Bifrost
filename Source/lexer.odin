@@ -50,6 +50,10 @@ Token_Kind :: enum {
     Kw_Struct,
     Kw_Enum,
     Kw_Proc,
+    Kw_File,
+
+    // Compound literals
+    String_Literal, // double-quoted text;  Token.text holds the content WITHOUT the surrounding quotes
 }
 
 Token :: struct {
@@ -149,6 +153,7 @@ KEYWORDS := map[string]Token_Kind {
     "struct" = .Kw_Struct,
     "enum"   = .Kw_Enum,
     "proc"   = .Kw_Proc,
+    "file"   = .Kw_File,
 }
 
 // ---------------------------------------------------------------------------
@@ -164,12 +169,15 @@ KEYWORDS := map[string]Token_Kind {
 //   1. End-of-file  — returns .EOF without advancing.
 //   2. Single-character punctuation  — matched in the outer switch.
 //   3. Two-character  ->  arrow  — detected when '-' is seen.
-//   4. Decimal integer literals  — any run of ASCII digits.
-//   5. Identifiers and keywords  — leading underscore or letter, followed by
+//   4. Double-quoted string literals  — characters between " and ";  Token.text holds
+//      the content WITHOUT the surrounding quote characters.  Escape sequences are
+//      not supported; the grammar only uses simple identifier-like strings in quotes.
+//   5. Decimal integer literals  — any run of ASCII digits.
+//   6. Identifiers and keywords  — leading underscore or letter, followed by
 //      any mix of letters, digits, and underscores.  After collecting the
 //      text the KEYWORDS map is consulted; if the text is a reserved word
 //      the appropriate keyword Token_Kind is used instead of .Identifier.
-//   6. Unrecognised characters produce a .Invalid token (not a fatal error;
+//   7. Unrecognised characters produce a .Invalid token (not a fatal error;
 //      the parser will record the problem).
 lexer_next :: proc(lexer: ^Lexer) -> Token {
     lexer_skip_whitespace_and_comments(lexer)
@@ -195,6 +203,17 @@ lexer_next :: proc(lexer: ^Lexer) -> Token {
     case ':': return Token{.Colon,    lexer.src[start:lexer.cursor], loc}
     case ';': return Token{.Semicolon,lexer.src[start:lexer.cursor], loc}
     case '=': return Token{.Equals,   lexer.src[start:lexer.cursor], loc}
+
+    case '"':
+        // Consume characters until the closing '"' or end-of-input.
+        for lexer_peek(lexer) != '"' && lexer_peek(lexer) != 0 {
+            lexer_advance(lexer)
+        }
+        if lexer_peek(lexer) == '"' {
+            lexer_advance(lexer) // consume the closing '"'
+        }
+        // Slice the source excluding the opening and closing quote characters.
+        return Token{.String_Literal, lexer.src[start + 1:lexer.cursor - 1], loc}
 
     case '-':
         if lexer_peek(lexer) == '>' {
