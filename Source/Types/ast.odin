@@ -41,16 +41,48 @@ SDL_File :: struct {
     modules: [dynamic]^SDL_Module,
 }
 
+// SDL_Odin_Import corresponds to one `odin_import Alias "path"` directive inside a module.
+// Each import is emitted as `import Alias "path"` at the top of every generated .odin file
+// in the module.  `alias` may be empty for unaliased imports.
+SDL_Odin_Import :: struct {
+    loc:   Source_Loc,
+    alias: string, // the identifier between odin_import and the path, e.g. "Vulkan"
+    path:  string, // the quoted path string, e.g. "vendor:vulkan"
+}
+
+// SDL_Cpp_Include corresponds to one `cpp_include "path"` directive inside a module.
+// Each include is emitted as `#include "path"` at the top of every generated .hpp file
+// in the module.
+SDL_Cpp_Include :: struct {
+    loc:  Source_Loc,
+    path: string, // the quoted path string, e.g. "vulkan/vulkan.h"
+}
+
+// SDL_Extern_Type maps an SDL-level type name used in the .sdl file to its
+// language-specific spellings.  This handles cases where the Odin and C++
+// names differ — either because of package qualifiers (core_types.Foo vs Foo)
+// or because the libraries use different naming conventions (Vulkan.SurfaceKHR
+// vs VkSurfaceKHR).
+SDL_Extern_Type :: struct {
+    loc:          Source_Loc,
+    sdl_name:     string, // the name used throughout this SDL file, e.g. "VkSurface"
+    odin_spelling: string, // the Odin spelling, e.g. "Vulkan.SurfaceKHR"
+    cpp_spelling:  string, // the C++ spelling, e.g. "VkSurfaceKHR"
+}
+
 // SDL_Module corresponds to one  `module Foo "system:Foo.lib" { ... }`  block in the SDL source.
 // A module is subdivided into named file blocks; each block becomes its own
 // output file written directly into the output directory.
 // `lib_path` is the foreign library specifier used in the emitted
 // `foreign import` declaration (e.g. "system:Core.lib").
 SDL_Module :: struct {
-    loc:         Source_Loc,
-    name:        string,                   // the identifier after the 'module' keyword
-    lib_path:    string,                   // the quoted library path after the module name
-    file_blocks: [dynamic]^SDL_File_Block, // ordered list of file blocks inside the module
+    loc:          Source_Loc,
+    name:         string,                    // the identifier after the 'module' keyword
+    lib_path:     string,                    // the quoted library path after the module name
+    odin_imports: [dynamic]SDL_Odin_Import,  // odin_import directives for generated .odin files
+    cpp_includes: [dynamic]SDL_Cpp_Include,  // cpp_include directives for generated .hpp files
+    extern_types: [dynamic]SDL_Extern_Type,  // per-language type name mappings
+    file_blocks:  [dynamic]^SDL_File_Block,  // ordered list of file blocks inside the module
 }
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,11 @@ Token_Kind :: enum {
     Kw_Enum,
     Kw_Proc,
     Kw_File,
+    Kw_Extern,
+    Kw_Odin_Import,
+    Kw_Cpp_Include,
+    Kw_Odin,
+    Kw_Cpp,
 
     // Compound literals
     String_Literal, // double-quoted text;  Token.text holds the content WITHOUT the surrounding quotes
@@ -149,11 +154,16 @@ lexer_skip_whitespace_and_comments :: proc(lexer: ^Lexer) {
 
 @(private="file")
 KEYWORDS := map[string]Token_Kind {
-    "module" = .Kw_Module,
-    "struct" = .Kw_Struct,
-    "enum"   = .Kw_Enum,
-    "proc"   = .Kw_Proc,
-    "file"   = .Kw_File,
+    "module"      = .Kw_Module,
+    "struct"      = .Kw_Struct,
+    "enum"        = .Kw_Enum,
+    "proc"        = .Kw_Proc,
+    "file"        = .Kw_File,
+    "extern"      = .Kw_Extern,
+    "odin_import" = .Kw_Odin_Import,
+    "cpp_include" = .Kw_Cpp_Include,
+    "odin"        = .Kw_Odin,
+    "cpp"         = .Kw_Cpp,
 }
 
 // ---------------------------------------------------------------------------

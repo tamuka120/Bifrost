@@ -333,15 +333,69 @@ parse_file_block :: proc(parser: ^Parser) -> ^types.SDL_File_Block {
 // Module declaration
 // ---------------------------------------------------------------------------
 
-// parse_module parses one `module Name "lib_path" { file_block* }` block.
+// parse_odin_import parses one `odin_import Alias "path"` directive.
+// The alias is the Odin import alias (e.g. "Vulkan"), and the path is the
+// Odin package path (e.g. "vendor:vulkan").
+@(private = "file")
+parse_odin_import :: proc(parser: ^Parser) -> types.SDL_Odin_Import {
+    imp: types.SDL_Odin_Import
+    imp.loc = peek(parser).loc
+    expect(parser, .Kw_Odin_Import)
+
+    alias_token, _ := expect(parser, .Identifier)
+    imp.alias = alias_token.text
+
+    path_token, _ := expect(parser, .String_Literal)
+    imp.path = path_token.text
+
+    return imp
+}
+
+// parse_cpp_include parses one `cpp_include "path"` directive.
+// The path will be emitted as `#include "path"` in generated .hpp files.
+@(private = "file")
+parse_cpp_include :: proc(parser: ^Parser) -> types.SDL_Cpp_Include {
+    inc: types.SDL_Cpp_Include
+    inc.loc = peek(parser).loc
+    expect(parser, .Kw_Cpp_Include)
+
+    path_token, _ := expect(parser, .String_Literal)
+    inc.path = path_token.text
+
+    return inc
+}
+
+// parse_extern_type parses one `extern SdlName odin "OdinSpelling" cpp "CppSpelling"` directive.
+// SdlName is the type name used throughout this SDL file.  The two quoted strings
+// are the language-specific spellings substituted by each emitter.
+@(private = "file")
+parse_extern_type :: proc(parser: ^Parser) -> types.SDL_Extern_Type {
+    ext: types.SDL_Extern_Type
+    ext.loc = peek(parser).loc
+    expect(parser, .Kw_Extern)
+
+    name_token, _ := expect(parser, .Identifier)
+    ext.sdl_name = name_token.text
+
+    expect(parser, .Kw_Odin)
+    odin_token, _ := expect(parser, .String_Literal)
+    ext.odin_spelling = odin_token.text
+
+    expect(parser, .Kw_Cpp)
+    cpp_token, _ := expect(parser, .String_Literal)
+    ext.cpp_spelling = cpp_token.text
+
+    return ext
+}
+
+// parse_module parses one `module Name "lib_path" { ... }` block.
 // The optional quoted string literal after the module name becomes the
 // foreign library path used by the Odin emitter for `foreign import`
 // declarations.  When absent, `lib_path` is left as an empty string.
-// Each module contains one or more `file "Name" { ... }` blocks that group
-// declarations destined for the same output file.
-// Unknown tokens inside the body record an error and consume one token
-// (panic-mode error recovery) so the parser can attempt to continue with
-// the next declaration rather than getting stuck in an infinite loop.
+// Module bodies may contain odin_import, cpp_include, extern, and file
+// directives in any order.
+// Unknown tokens record an error and consume one token (panic-mode error
+// recovery) so the parser can attempt to continue.
 @(private = "file")
 parse_module :: proc(parser: ^Parser) -> ^types.SDL_Module {
     loc := peek(parser).loc
@@ -358,14 +412,20 @@ parse_module :: proc(parser: ^Parser) -> ^types.SDL_Module {
     expect(parser, .LBrace)
 
     sdl_module := new(types.SDL_Module, parser.alloc)
-    sdl_module.loc         = loc
-    sdl_module.name        = name_token.text
-    sdl_module.lib_path    = lib_path
-    sdl_module.file_blocks = make([dynamic]^types.SDL_File_Block, parser.alloc)
+    sdl_module.loc          = loc
+    sdl_module.name         = name_token.text
+    sdl_module.lib_path     = lib_path
+    sdl_module.odin_imports = make([dynamic]types.SDL_Odin_Import,  parser.alloc)
+    sdl_module.cpp_includes = make([dynamic]types.SDL_Cpp_Include,  parser.alloc)
+    sdl_module.extern_types = make([dynamic]types.SDL_Extern_Type,  parser.alloc)
+    sdl_module.file_blocks  = make([dynamic]^types.SDL_File_Block,  parser.alloc)
 
     for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
         #partial switch peek(parser).kind {
-        case .Kw_File: append(&sdl_module.file_blocks, parse_file_block(parser))
+        case .Kw_Odin_Import: append(&sdl_module.odin_imports, parse_odin_import(parser))
+        case .Kw_Cpp_Include: append(&sdl_module.cpp_includes, parse_cpp_include(parser))
+        case .Kw_Extern:      append(&sdl_module.extern_types, parse_extern_type(parser))
+        case .Kw_File:        append(&sdl_module.file_blocks,  parse_file_block(parser))
         case:
             append(&parser.errors, fmt.aprintf(
                 "%s:%d:%d: unexpected token '%s' inside module",
