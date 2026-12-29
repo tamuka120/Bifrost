@@ -1,30 +1,58 @@
 # Bifrost
 
-Bifrost is a command-line code generator that reads **SDL** (Service Definition Language) source files and emits language bindings for both **Odin** and **C++**.
+Bifrost is a command-line code generator that reads **SDL** (Service Definition Language) source files and emits matching **Odin** bindings (`.odin`) and **C++** headers (`.hpp`) from a single source of truth.
 
-It is the bridge between a single source-of-truth definition file and the generated glue code that lets the Odin and C++ sides of the Dagger project share data structures, enumerations, and procedure signatures without duplication.
-
----
-
-## Build Command
-
-```
-Odin build <file path> -build-mode:exe -out:<output path>\Bifrost.exe   
-```
+It is designed for FFI boundaries in the Dagger engine: keeping enum sizes, struct layouts, DLL export macros, and foreign procedure signatures in sync between Odin and C++.
 
 ---
 
-## SDL Grammar
+## Build & Test Commands
 
-SDL is a small, purpose-built language.  A file contains one or more `module` blocks; each module contains one or more named `file` blocks that group declarations destined for the same output file.
+```powershell
+# Build Bifrost
+odin build Internal/Bifrost/Source -build-mode:exe -out:Internal/Bifrost/Bifrost.exe
 
+# Run the unit test suite
+odin test Internal/Bifrost/Tests -collection:bifrost=Internal/Bifrost/Source
 ```
-// example.sdl
 
-module Graphics {
+---
+
+## Usage
+
+```text
+Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
+```
+
+| Flag | Description |
+| :--- | :--- |
+| *(positional)* | Path to the `.sdl` source file (required) |
+| `--odin <dir>` | Directory to write generated `.odin` files into |
+| `--cpp <dir>` | Directory to write generated `.hpp` files into |
+
+Both `--odin` and `--cpp` are optional; if an output flag is omitted, that code-generation stage is skipped.
+
+**Example:**
+```powershell
+Internal/Bifrost/Bifrost.exe Source/Mantle/Bindings/Core/SDL/Core.sdl --odin Source/Mantle/Bindings/Core/RenderCore --cpp Generated/Cpp
+```
+
+---
+
+## SDL Language Reference
+
+An SDL file contains one or more `module` blocks. Each module can declare imports/includes/extern mappings and contains one or more named `file` blocks. Every `file` block produces one `.odin` and/or `.hpp` file.
+
+```sdl
+// graphics.sdl
+
+module Graphics "system:Graphics.lib" {
+    odin_import Vulkan "vendor:vulkan"
+    cpp_include "vulkan/vulkan.h"
+
+    extern VkSurfaceKHR odin "Vulkan.SurfaceKHR" cpp "VkSurfaceKHR"
 
     file "Types" {
-
         enum PixelFormat {
             RGBA8;
             RGB8;
@@ -36,283 +64,156 @@ module Graphics {
             y:      i32;
             width:  u32;
             height: u32;
+            matrix: [16]f32;
         }
     }
 
     file "API" {
-        proc set_viewport(vp: ^Viewport) -> bool;
+        proc set_viewport(surface: VkSurfaceKHR, vp: ^Viewport) -> bool;
         proc clear(color: u32);
     }
 }
 ```
 
-### Supported type expressions
+### Module Directives
 
-| SDL syntax | Meaning                       |
-|------------|-------------------------------|
-| `i32`      | Named / primitive type        |
-| `^T`       | Pointer to T                  |
-| `[N]T`     | Fixed-size array of N × T     |
-| `[]T`      | Slice (pointer + length)      |
+| Directive | Purpose |
+| :--- | :--- |
+| `module Name ["lib_path"] { ... }` | Defines a module. All `file` blocks inside share `lowercase(Name)` as their Odin `package` and C++ `namespace`. Supplying `"lib_path"` (e.g. `"system:Core.lib"`) causes Odin procedures to be emitted inside a `foreign import` / `foreign` block. |
+| `odin_import Alias "path"` | Emits `import Alias "path"` at the top of every `.odin` file in the module. |
+| `cpp_include "path"` | Emits `#include "path"` at the top of every `.hpp` file in the module. |
+| `extern SdlName odin "OdinType" cpp "CppType"` | Maps an SDL type identifier to different spellings in Odin and C++. |
+| `file "BlockName" { ... }` | Groups `enum`, `struct`, and `proc` declarations into `<lowercase(BlockName)>.odin` and `<lowercase(BlockName)>.hpp`. |
 
-### Built-in primitive names
+### Type Expressions
 
-`bool` `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `f32` `f64` `string` `void`
+| SDL Syntax | Odin Output | C++ Output | Notes |
+| :--- | :--- | :--- | :--- |
+| `Name` | `Name` (or extern/primitive) | `Name` (or extern/primitive) | Built-in or user-defined type |
+| `^T` | `^T` | `T*` | Pointer to `T` |
+| `[N]T` | `[N]T` | `T name[N]` (in structs) | Fixed-size array (`N` must be `> 0`) |
+| `[]T` | `[]T` | `T*` | Slice; C++ callers pass a separate count |
 
----
+### Built-in Primitives
 
-## Usage
-
-```
-bifrost <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
-```
-
-| Flag | Description |
-|------|-------------|
-| *(positional)* | Path to the SDL source file (required) |
-| `--odin <dir>` | Directory to write generated `.odin` files into |
-| `--cpp  <dir>` | Directory to write generated `.hpp`  files into |
-
-Either or both output flags may be omitted; that stage is simply skipped.
-
-**Example:**
-```
-bifrost Interfaces/graphics.sdl --odin Source/Mantle --cpp Source/Core
-```
+| SDL | Odin | C++ |
+| :--- | :--- | :--- |
+| `bool` | `bool` | `bool` |
+| `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t` |
+| `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` |
+| `f32` / `f64` | `f32` / `f64` | `float` / `double` |
+| `string` | `string` | `const char*` |
+| `void` | *(omitted on return)* | `void` |
 
 ---
 
-## Output
+## Generated Output
 
-Bifrost creates a subdirectory per module inside each output root.  Inside each subdirectory, one file is written per `file` block.  All files within a module subdirectory share the same package / namespace.
+Bifrost writes `<lowercase(block_name)>.odin` and `<lowercase(block_name)>.hpp` **directly into** the `--odin` and `--cpp` directories you pass on the CLI (it does not create nested module subdirectories).
 
-```
-<odin-out>/
-  graphics/
-    types.odin
-    api.odin
-
-<cpp-out>/
-  graphics/
-    types.hpp
-    api.hpp
-```
-
-### Odin (one file per `file` block)
-
-Filename: `<odin-out>/<lower(module_name)>/<lower(block_name)>.odin`
+### Odin Output (`.odin`)
+- All `file` blocks in a module share `package <lowercase(module_name)>`.
+- Enums are backed by `i32` (`enum i32`) with a `#assert(size_of(Name) == 4)` check to match C++ `int32_t`.
+- If the module specifies a `"lib_path"`, procedures are emitted inside `foreign import <Module> "<lib_path>"` and `foreign <Module> { ... }` with `---`. Otherwise, they are emitted as proc-type declarations.
 
 ```odin
 package graphics
 
 // Auto-generated by Bifrost — do not edit
 
-PixelFormat :: enum {
+import Vulkan "vendor:vulkan"
+
+PixelFormat :: enum i32 {
     RGBA8,
     RGB8,
     Depth32 = 100,
 }
+#assert(size_of(PixelFormat) == 4)
 
-Viewport :: struct {
-    x:      i32,
-    y:      i32,
-    width:  u32,
-    height: u32,
+foreign import Graphics "system:Graphics.lib"
+
+foreign Graphics {
+    set_viewport :: proc(surface: Vulkan.SurfaceKHR, vp: ^Viewport) -> bool ---
+    clear :: proc(color: u32) ---
 }
 ```
 
-Proc declarations become **proc-type aliases** suitable for use as foreign bindings or callbacks.
-
----
-
-### C++ (one file per `file` block)
-
-Filename: `<cpp-out>/<lower(module_name)>/<lower(block_name)>.hpp`
+### C++ Output (`.hpp`)
+- Uses `#pragma once` and `#ifndef <MODULE>_<BLOCK>_H` include guards.
+- Emits a `<MODULE>_API` macro (`__declspec(dllexport)` when `<MODULE>_EXPORTS` is defined on Windows, `__declspec(dllimport)` otherwise).
+- Enums are `enum class Name : int32_t` with `static_assert(sizeof(Name) == 4, ...)`.
+- Structs include `static_assert(std::is_standard_layout_v<Name>)` and `static_assert(std::is_trivially_copyable_v<Name>)` to catch ABI-unsafe types at compile time.
+- Functions are `extern "C"` and prefixed with `<namespace>_` (e.g., `graphics_set_viewport`) to prevent link-time collisions across modules.
 
 ```cpp
 // Auto-generated by Bifrost — do not edit
 #pragma once
-#ifndef API_H
-#define API_H
+#ifndef GRAPHICS_API_H
+#define GRAPHICS_API_H
 
 #include <stdint.h>
+#include <type_traits>
+#include "vulkan/vulkan.h"
+
+#ifndef GRAPHICS_API
+  #if defined(_WIN32)
+    #ifdef GRAPHICS_EXPORTS
+      #define GRAPHICS_API __declspec(dllexport)
+    #else
+      #define GRAPHICS_API __declspec(dllimport)
+    #endif
+  #else
+    #define GRAPHICS_API
+  #endif
+#endif
 
 namespace graphics {
 
 extern "C" {
 
-bool graphics_set_viewport(Viewport* vp);
-void graphics_clear(uint32_t color);
+GRAPHICS_API bool graphics_set_viewport(VkSurfaceKHR surface, Viewport* vp);
+GRAPHICS_API void graphics_clear(uint32_t color);
 
 } // extern "C"
 
 } // namespace graphics
 
-#endif // API_H
+#endif // GRAPHICS_API_H
 ```
-
-Proc names are prefixed with the namespace (`graphics_set_viewport`) to avoid link-time symbol collisions.
 
 ---
 
 ## Project Structure
 
-```
+```text
 Internal/Bifrost/
-├── README.md              ← this file
+├── README.md
 ├── Example/
-│   └── example.sdl        ← sample SDL file covering all supported syntax
+│   └── example.sdl
+├── Tests/
+│   └── bifrost_test.odin       # Unit tests for lexer, parser, and Gen
 └── Source/
-    ├── main.odin          (package main) CLI entry point; owns the arena and wires all stages
-    ├── lexer.odin         (package main) Tokenizer (SDL source → []Token)
-    ├── parser.odin        (package main) Recursive-descent parser ([]Token → AST)
-    ├── Types/
-    │   └── ast.odin       (package types) All AST node type definitions
-    └── Gen/
-        ├── gen_odin.odin  (package gen)  Odin code emitter (AST → .odin files)
-        └── gen_cpp.odin   (package gen)  C++ code emitter  (AST → .hpp files)
+    ├── main.odin               # (package main) CLI args, 1 MB arena, pipeline
+    ├── ast/                    # (package ast)
+    │   ├── location.odin       # Source_Loc and file:line:col formatting
+    │   └── nodes.odin          # SDL_File, SDL_Module, SDL_Struct, SDL_Enum, SDL_Proc, SDL_Type
+    ├── lexer/                  # (package lexer)
+    │   ├── token.odin          # Token_Kind, Token, keyword lookup
+    │   └── lexer.odin          # Single-pass UTF-8 scanner (zero-copy slices)
+    ├── parser/                 # (package parser)
+    │   ├── parser.odin         # Parser state, cursor, expect(), record_error()
+    │   ├── module.odin         # File, module, directive, and file-block rules
+    │   └── declarations.odin   # Struct, enum, proc, field, and type rules + recovery
+    └── Gen/                    # (package gen)
+        ├── common.odin         # Extern type map builder and file writer
+        ├── odin.odin           # Odin binding emitter
+        └── cpp.odin            # C++ header emitter
 ```
-
-### Package overview
-
-| Package | Directory | Role |
-|---------|-----------|------|
-| `main`  | `Source/` | CLI driver, lexer, parser |
-| `types` | `Source/Types/` | Pure data — all AST node structs, no logic |
-| `gen`   | `Source/Gen/`   | Code emitters — imports `types`, writes output files |
-
-`main` imports both `types` (for the `SDL_File` root passed to the generators) and `gen` (to call `gen.gen_odin` / `gen.gen_cpp`).  The `types` package has no dependencies, so there are no import cycles.
-
-### Build commands
-
-```
-# Build the bifrost binary
-odin build Internal/Bifrost/Source -out:bifrost.exe
-
-# Run against the example
-bifrost Internal/Bifrost/Example/example.sdl --odin Generated/Odin --cpp Generated/Cpp
-```
-
-### File responsibilities
-
-#### `Source/main.odin` — `package main`
-
-The program entry point.  Parses CLI arguments with `core:flags`, allocates a single 1 MB arena, and drives the four-stage pipeline:
-
-```
-read file → tokenize → parse → gen_odin / gen_cpp
-```
-
-All allocations during the run draw from the arena.  At exit, `free_all` releases everything in one call.
 
 ---
 
-#### `Source/Types/ast.odin` — `package types`
+## Memory Model & Error Handling
 
-Defines every data type that the parser produces and the emitters consume.  Nothing in this file performs any computation; it is a pure data-type declaration package with no imports beyond the Odin built-ins.
-
-Being a separate package means the emitters in `Gen/` can import it without creating a circular dependency with `package main`.
-
-| Type | Represents |
-|------|-----------|
-| `Source_Loc` | File / line / column for diagnostics |
-| `SDL_File` | Root node — the parsed `.sdl` file |
-| `SDL_Module` | One `module Name { }` block |
-| `SDL_Struct` | One `struct Name { }` declaration |
-| `SDL_Field` | One `name: Type;` inside a struct |
-| `SDL_Enum` | One `enum Name { }` declaration |
-| `SDL_Variant` | One variant inside an enum, with an optional explicit integer value |
-| `SDL_Proc` | One `proc Name(params) -> Ret;` declaration |
-| `SDL_Param` | One `name: Type` inside a proc parameter list |
-| `SDL_Type` | Recursive type node (named / pointer / array / slice) |
-| `My_AST_Node` | Tagged union over all top-level node kinds |
-
----
-
-#### `Source/lexer.odin` — `package main`
-
-Converts the raw UTF-8 source string into a flat `[]Token` slice.
-
-- **Zero-copy**: every `Token.text` is a slice of the original source buffer; no per-token strings are allocated.
-- Whitespace and `//` line comments are silently discarded.
-- Keywords (`module` `struct` `enum` `proc`) are recognised after identifier collection by checking a static map.
-- Unrecognised characters produce a `.Invalid` token rather than panicking, letting the parser decide whether to abort.
-
-Key procedures:
-
-| Proc | Purpose |
-|------|---------|
-| `lexer_init` | Initialise a `Lexer` from a source string |
-| `lexer_peek` | Return the current rune without consuming it |
-| `lexer_advance` | Consume and return the current rune; updates line/col |
-| `lexer_skip_whitespace_and_comments` | Skip non-token content before each token |
-| `lexer_next` | Scan and return the next `Token` |
-| `tokenize` | Lex an entire source string into `[]Token` in one pass |
-
----
-
-#### `Source/parser.odin` — `package main`
-
-Recursive-descent parser that turns `[]Token` into an AST rooted at `*SDL_File`.
-
-**Error handling**: errors are non-fatal.  `expect()` records a diagnostic and returns the current token without consuming it, so the parser can continue collecting further errors in the same pass.  Call sites should check `len(parser.errors) > 0` before proceeding to code generation.
-
-Key procedures:
-
-| Proc | Purpose |
-|------|---------|
-| `parser_init` | Initialise a `Parser` with a token slice and arena allocator |
-| `peek` | Return current token (no consume) |
-| `advance` | Consume and return current token |
-| `expect` | Consume a token of a specific kind, or record an error |
-| `parse_type` | Parse a type expression (recursive) |
-| `parse_field` | Parse one `name: Type;` field |
-| `parse_struct` | Parse one `struct Name { }` block |
-| `parse_enum` | Parse one `enum Name { }` block |
-| `parse_proc` | Parse one `proc Name(params) -> Ret;` declaration |
-| `parse_module` | Parse one `module Name { }` block |
-| `parse_file` | Parse the entire token stream into an `*SDL_File` |
-
----
-
-#### `Source/Gen/gen_odin.odin` — `package gen`
-
-Walks the AST and writes `.odin` source files.
-
-- `append_odin_type` converts an `SDL_Type` node to its Odin spelling, recursing for pointer/array/slice types.
-- `write_odin_module` builds the full text of one `.odin` file in a `strings.Builder` and flushes it to disk with `os.write_entire_file`.
-- `gen_odin` iterates all modules and calls `write_odin_module` for each.
-
----
-
-#### `Source/Gen/gen_cpp.odin` — `package gen`
-
-Walks the AST and writes `.hpp` header files.
-
-- `append_cpp_type` converts an `SDL_Type` node to its C++ spelling.  Pointer and slice types both become `T*`; fixed-size arrays use C's `T name[N]` field syntax (handled as a special case in the struct emitter).
-- `write_cpp_module` wraps all declarations in a `namespace` and wraps proc declarations in `extern "C" { }`.
-- `gen_cpp` iterates all modules and calls `write_cpp_module` for each.
-
----
-
-## Memory Model
-
-Bifrost uses a **single arena allocator** for the lifetime of the program.
-
-```
-┌───────────────────────── 1 MB backing buffer ──────────────────────────┐
-│  token slice  │  AST nodes  │  error strings  │  generated source text │
-└────────────────────────────────────────────────────────────────────────┘
-                                                 free_all() at program exit
-```
-
-Benefits:
-- No fragmentation.
-- No per-object `free` calls required anywhere.
-- Deterministic peak usage (any single SDL file under ~1 MB works fine; increase the constant in `main.odin` if needed).
-
----
-
-## Error Reporting
-
-Parse errors are printed to `stderr` in the standard `file:line:col: message` format and the process exits with code 1 before any files are written.  This means partial output is never produced from an invalid SDL file.
+- **Single 1 MB Arena (`Source/main.odin`):** Tokens, AST nodes, and error messages are all allocated from one `mem.Arena` and freed together at exit via `free_all`. `Token.text` values are zero-copy slices into the loaded source buffer.
+- **Multi-Error Recovery (`Source/parser/`):** Parse errors are non-fatal—`expect()` records a `file:line:col: ...` diagnostic without consuming the mismatched token, and `ensure_progress()` guarantees recovery loops always advance on malformed input.
+- **No Partial Output:** If `len(parse_state.errors) > 0`, Bifrost prints all diagnostics to `stderr` and exits with code `1` before writing any `.odin` or `.hpp` files.
