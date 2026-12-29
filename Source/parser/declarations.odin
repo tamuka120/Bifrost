@@ -7,6 +7,7 @@ import "core:strconv"
 import "../ast"
 
 // parse_struct parses `struct Name { field* }`, keeping fields in source order.
+// Guarantees forward progress on malformed fields so recovery cannot loop.
 @(private = "package")
 parse_struct :: proc(parser: ^Parser) -> ^ast.SDL_Struct {
 	loc := peek(parser).loc
@@ -21,14 +22,16 @@ parse_struct :: proc(parser: ^Parser) -> ^ast.SDL_Struct {
 	sdl_struct.fields = make([dynamic]ast.SDL_Field, parser.allocator)
 
 	for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
+		loop_start := parser.cursor
 		append(&sdl_struct.fields, parse_field(parser))
+		ensure_progress(parser, loop_start)
 	}
 	expect(parser, .RBrace)
 	return sdl_struct
 }
 
 // parse_enum parses `enum Name { variant* }`, where each variant is either
-// `Name;` or `Name = IntLit;`.
+// `Name;` or `Name = IntLit;`. Guarantees forward progress on malformed input.
 @(private = "package")
 parse_enum :: proc(parser: ^Parser) -> ^ast.SDL_Enum {
 	loc := peek(parser).loc
@@ -43,6 +46,8 @@ parse_enum :: proc(parser: ^Parser) -> ^ast.SDL_Enum {
 	sdl_enum.variants = make([dynamic]ast.SDL_Variant, parser.allocator)
 
 	for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
+		loop_start := parser.cursor
+
 		variant: ast.SDL_Variant
 		variant.loc = peek(parser).loc
 
@@ -51,12 +56,20 @@ parse_enum :: proc(parser: ^Parser) -> ^ast.SDL_Enum {
 
 		if peek(parser).kind == .Equals {
 			advance(parser)
-			value_token, _ := expect(parser, .Integer_Literal)
-			parsed_value, _ := strconv.parse_int(value_token.text)
-			variant.value = i64(parsed_value)
+			value_token, matched := expect(parser, .Integer_Literal)
+			if matched {
+				parsed_value, parsed_ok := strconv.parse_int(value_token.text)
+				if parsed_ok {
+					variant.value = i64(parsed_value)
+				} else {
+					record_error(parser, value_token.loc, "invalid integer literal '%s'", value_token.text)
+				}
+			}
 		}
 		expect(parser, .Semicolon)
 		append(&sdl_enum.variants, variant)
+
+		ensure_progress(parser, loop_start)
 	}
 	expect(parser, .RBrace)
 	return sdl_enum
@@ -64,6 +77,7 @@ parse_enum :: proc(parser: ^Parser) -> ^ast.SDL_Enum {
 
 // parse_proc parses `proc Name(param, ...) [-> RetType];`.
 // A trailing comma before ')' is permitted; omitting `-> RetType` means void.
+// Guarantees forward progress on malformed parameter lists.
 @(private = "package")
 parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 	loc := peek(parser).loc
@@ -78,6 +92,8 @@ parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 	sdl_proc.params = make([dynamic]ast.SDL_Param, parser.allocator)
 
 	for peek(parser).kind != .RParen && peek(parser).kind != .EOF {
+		loop_start := parser.cursor
+
 		param: ast.SDL_Param
 		param.loc = peek(parser).loc
 
@@ -90,6 +106,8 @@ parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 		if peek(parser).kind == .Comma {
 			advance(parser)
 		}
+
+		ensure_progress(parser, loop_start)
 	}
 	expect(parser, .RParen)
 
@@ -102,8 +120,17 @@ parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 }
 
 // ---------------------------------------------------------------------------
-// Internal field and type helpers
+// Internal field, type, and recovery helpers
 // ---------------------------------------------------------------------------
+
+// ensure_progress advances by one token if `parser.cursor` did not move since
+// `loop_start`, preventing infinite loops when error recovery fails to consume.
+@(private = "file")
+ensure_progress :: proc(parser: ^Parser, loop_start: int) {
+	if parser.cursor == loop_start && peek(parser).kind != .EOF {
+		advance(parser)
+	}
+}
 
 // parse_field parses a single `name: Type;` member inside a struct body.
 @(private = "file")
@@ -124,7 +151,7 @@ parse_field :: proc(parser: ^Parser) -> ast.SDL_Field {
 // parse_type recursively parses one SDL type expression:
 //   ^T       -> .Pointer
 //   []T      -> .Slice
-//   [N]T     -> .Array
+//   [N]T     -> .Array (N must be a positive integer)
 //   Ident    -> .Named
 // On an unrecognized token, records an error and returns a placeholder "<error>"
 // node so parsing can continue.
@@ -144,8 +171,13 @@ parse_type :: proc(parser: ^Parser) -> ^ast.SDL_Type {
 		if peek(parser).kind == .Integer_Literal {
 			literal_token := advance(parser)
 			type_node.kind = .Array
-			parsed_len, _ := strconv.parse_int(literal_token.text)
-			type_node.array_len = parsed_len
+			parsed_len, parsed_ok := strconv.parse_int(literal_token.text)
+			if !parsed_ok || parsed_len <= 0 {
+				record_error(parser, literal_token.loc, "array length '%s' must be a positive integer", literal_token.text)
+				type_node.array_len = 1
+			} else {
+				type_node.array_len = parsed_len
+			}
 		} else {
 			type_node.kind = .Slice
 		}
