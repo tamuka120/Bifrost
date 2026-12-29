@@ -3,8 +3,9 @@
 //
 // Walks a parsed SDL_File AST and writes one .hpp file per SDL_File_Block into
 // the directory specified by `--cpp`. All blocks in the same module share the
-// lower-cased module name as their C++ namespace, and `extern "C"` functions are
-// prefixed with `<namespace>_` to avoid link-time collisions across modules.
+// lower-cased module name as their C++ namespace, emit a DLL export/import
+// macro (`<MODULE>_API`), and prefix `extern "C"` functions with `<namespace>_`
+// to avoid link-time collisions across modules.
 package gen
 
 import "core:fmt"
@@ -34,11 +35,12 @@ emit_cpp :: proc(sdl_file: ^ast.SDL_File, out_dir: string) -> bool {
 @(private = "file")
 emit_cpp_module :: proc(module_decl: ^ast.SDL_Module, out_dir: string) -> bool {
 	namespace_name := strings.to_lower(module_decl.name, context.temp_allocator)
+	upper_module   := strings.to_upper(module_decl.name, context.temp_allocator)
 	extern_map     := build_extern_map(module_decl.extern_types[:], .Cpp)
 
 	all_succeeded := true
 	for file_block in module_decl.file_blocks {
-		if !emit_cpp_file_block(file_block, namespace_name, module_decl.cpp_includes[:], extern_map, out_dir) {
+		if !emit_cpp_file_block(file_block, namespace_name, upper_module, module_decl.cpp_includes[:], extern_map, out_dir) {
 			all_succeeded = false
 		}
 	}
@@ -50,6 +52,7 @@ emit_cpp_module :: proc(module_decl: ^ast.SDL_Module, out_dir: string) -> bool {
 emit_cpp_file_block :: proc(
 	file_block:     ^ast.SDL_File_Block,
 	namespace_name: string,
+	upper_module:   string,
 	cpp_includes:   []ast.SDL_Cpp_Include,
 	extern_map:     map[string]string,
 	out_dir:        string,
@@ -58,9 +61,10 @@ emit_cpp_file_block :: proc(
 	strings.builder_init(&builder)
 	defer strings.builder_destroy(&builder)
 
-	guard_name := fmt.tprintf("%s_H", strings.to_upper(file_block.name, context.temp_allocator))
+	guard_name := fmt.tprintf("%s_%s_H", upper_module, strings.to_upper(file_block.name, context.temp_allocator))
+	api_macro  := fmt.tprintf("%s_API", upper_module)
 
-	emit_cpp_header(&builder, guard_name, namespace_name, cpp_includes)
+	emit_cpp_header(&builder, guard_name, upper_module, api_macro, namespace_name, cpp_includes)
 
 	for enum_decl in file_block.enums {
 		emit_cpp_enum(&builder, enum_decl)
@@ -68,7 +72,7 @@ emit_cpp_file_block :: proc(
 	for struct_decl in file_block.structs {
 		emit_cpp_struct(&builder, struct_decl, extern_map)
 	}
-	emit_cpp_procs(&builder, file_block.procs[:], namespace_name, extern_map)
+	emit_cpp_procs(&builder, file_block.procs[:], namespace_name, api_macro, extern_map)
 
 	fmt.sbprintf(&builder, "}} // namespace %s\n\n", namespace_name)
 	fmt.sbprintf(&builder, "#endif // %s\n", guard_name)
@@ -80,12 +84,15 @@ emit_cpp_file_block :: proc(
 // Declaration emitters
 // ---------------------------------------------------------------------------
 
-// emit_cpp_header writes the banner, include guard, standard <stdint.h>,
-// any `cpp_include` directives, and opens the module namespace.
+// emit_cpp_header writes the banner, include guard, standard headers,
+// any `cpp_include` directives, DLL export/import macro, and opens the
+// module namespace.
 @(private = "file")
 emit_cpp_header :: proc(
 	builder:        ^strings.Builder,
 	guard_name:     string,
+	upper_module:   string,
+	api_macro:      string,
 	namespace_name: string,
 	cpp_includes:   []ast.SDL_Cpp_Include,
 ) {
@@ -93,17 +100,30 @@ emit_cpp_header :: proc(
 	strings.write_string(builder, "#pragma once\n")
 	fmt.sbprintf(builder, "#ifndef %s\n#define %s\n\n", guard_name, guard_name)
 	strings.write_string(builder, "#include <stdint.h>\n")
+	strings.write_string(builder, "#include <type_traits>\n")
 
 	for include_decl in cpp_includes {
 		fmt.sbprintf(builder, "#include \"%s\"\n", include_decl.path)
 	}
 	strings.write_string(builder, "\n")
 
+	fmt.sbprintf(builder, "#ifndef %s\n", api_macro)
+	strings.write_string(builder, "  #if defined(_WIN32)\n")
+	fmt.sbprintf(builder, "    #ifdef %s_EXPORTS\n", upper_module)
+	fmt.sbprintf(builder, "      #define %s __declspec(dllexport)\n", api_macro)
+	strings.write_string(builder, "    #else\n")
+	fmt.sbprintf(builder, "      #define %s __declspec(dllimport)\n", api_macro)
+	strings.write_string(builder, "    #endif\n")
+	strings.write_string(builder, "  #else\n")
+	fmt.sbprintf(builder, "    #define %s\n", api_macro)
+	strings.write_string(builder, "  #endif\n")
+	strings.write_string(builder, "#endif\n\n")
+
 	fmt.sbprintf(builder, "namespace %s {{\n\n", namespace_name)
 }
 
-// emit_cpp_enum writes one `enum class Name : int32_t { ... };` declaration.
-// Backed by int32_t so enum sizes are deterministic across compilers.
+// emit_cpp_enum writes one `enum class Name : int32_t { ... };` declaration
+// with a compile-time size assertion matching Odin's `enum i32`.
 @(private = "file")
 emit_cpp_enum :: proc(builder: ^strings.Builder, enum_decl: ^ast.SDL_Enum) {
 	fmt.sbprintf(builder, "enum class %s : int32_t {{\n", enum_decl.name)
@@ -114,10 +134,12 @@ emit_cpp_enum :: proc(builder: ^strings.Builder, enum_decl: ^ast.SDL_Enum) {
 			fmt.sbprintf(builder, "    %s,\n", variant.name)
 		}
 	}
-	strings.write_string(builder, "};\n\n")
+	strings.write_string(builder, "};\n")
+	fmt.sbprintf(builder, "static_assert(sizeof(%s) == 4, \"%s must be 4 bytes\");\n\n", enum_decl.name, enum_decl.name)
 }
 
-// emit_cpp_struct writes one `struct Name { ... };` declaration.
+// emit_cpp_struct writes one `struct Name { ... };` declaration plus standard-
+// layout and trivial-copyability assertions for safe C ABI marshaling.
 // Fixed-size array fields place `[N]` after the field name (`Type name[N];`)
 // to match C++ declarator syntax.
 @(private = "file")
@@ -138,7 +160,9 @@ emit_cpp_struct :: proc(
 			fmt.sbprintf(builder, " %s;\n", field.name)
 		}
 	}
-	strings.write_string(builder, "};\n\n")
+	strings.write_string(builder, "};\n")
+	fmt.sbprintf(builder, "static_assert(std::is_standard_layout_v<%s>, \"%s must be standard-layout\");\n", struct_decl.name, struct_decl.name)
+	fmt.sbprintf(builder, "static_assert(std::is_trivially_copyable_v<%s>, \"%s must be trivially copyable\");\n\n", struct_decl.name, struct_decl.name)
 }
 
 // emit_cpp_procs wraps all `extern "C"` function forward declarations for a
@@ -148,26 +172,29 @@ emit_cpp_procs :: proc(
 	builder:        ^strings.Builder,
 	procs:          []^ast.SDL_Proc,
 	namespace_name: string,
+	api_macro:      string,
 	extern_map:     map[string]string,
 ) {
 	if len(procs) == 0 do return
 
 	strings.write_string(builder, "extern \"C\" {\n\n")
 	for proc_decl in procs {
-		emit_cpp_proc(builder, proc_decl, namespace_name, extern_map)
+		emit_cpp_proc(builder, proc_decl, namespace_name, api_macro, extern_map)
 	}
 	strings.write_string(builder, "\n} // extern \"C\"\n\n")
 }
 
-// emit_cpp_proc writes one `<ret> <namespace>_<name>(<params>);` declaration
+// emit_cpp_proc writes one `<API> <ret> <namespace>_<name>(<params>);` declaration
 // directly into `builder`.
 @(private = "file")
 emit_cpp_proc :: proc(
 	builder:        ^strings.Builder,
 	proc_decl:      ^ast.SDL_Proc,
 	namespace_name: string,
+	api_macro:      string,
 	extern_map:     map[string]string,
 ) {
+	fmt.sbprintf(builder, "%s ", api_macro)
 	if return_type, has_return := proc_decl.ret.?; has_return {
 		write_cpp_type(builder, return_type, extern_map)
 	} else {

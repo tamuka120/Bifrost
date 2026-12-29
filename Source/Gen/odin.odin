@@ -97,10 +97,11 @@ emit_odin_header :: proc(
 	}
 }
 
-// emit_odin_enum writes one `Name :: enum { ... }` declaration.
+// emit_odin_enum writes one `Name :: enum i32 { ... }` declaration with a
+// compile-time size assertion matching C++ `enum class : int32_t`.
 @(private = "file")
 emit_odin_enum :: proc(builder: ^strings.Builder, enum_decl: ^ast.SDL_Enum) {
-	fmt.sbprintf(builder, "%s :: enum {{\n", enum_decl.name)
+	fmt.sbprintf(builder, "%s :: enum i32 {{\n", enum_decl.name)
 	for variant in enum_decl.variants {
 		if variant_value, has_value := variant.value.?; has_value {
 			fmt.sbprintf(builder, "    %s = %d,\n", variant.name, variant_value)
@@ -108,7 +109,8 @@ emit_odin_enum :: proc(builder: ^strings.Builder, enum_decl: ^ast.SDL_Enum) {
 			fmt.sbprintf(builder, "    %s,\n", variant.name)
 		}
 	}
-	strings.write_string(builder, "}\n\n")
+	strings.write_string(builder, "}\n")
+	fmt.sbprintf(builder, "#assert(size_of(%s) == 4)\n\n", enum_decl.name)
 }
 
 // emit_odin_struct writes one `Name :: struct { ... }` declaration.
