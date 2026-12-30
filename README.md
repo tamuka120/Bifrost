@@ -35,7 +35,7 @@ Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
 Both `--odin` and `--cpp` are optional; omitting a flag skips generating that language.
 
 **Where files are written:**
-Bifrost writes `<lowercase(block_name)>.odin` directly into `--odin <dir>` and `<lowercase(block_name)>.hpp` directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
+Bifrost writes `<lowercase(block_name)>.odin` directly into `--odin <dir>`, and writes `<lowercase(block_name)>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
 
 ---
 
@@ -70,7 +70,7 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
   Declares an explicit dependency on another `file` block in the same `module` (for example, `use "Types";` inside `file "API"`).
   - **In C++:** Emits `#include "<lowercase(OtherBlockName)>.hpp"` in the generated header.
   - **In Odin:** Requires no import because all `.odin` files in the same module share one `package`.
-  - **Validation:** Bifrost checks that `"OtherBlockName"` exists in the same module and reports a parse error if it does not.
+  - **Validation:** Bifrost checks that `"OtherBlockName"` exists in the same module, and rejects self-includes (`use "Types";` inside `file "Types"`) and duplicate `use` directives.
 
 ---
 
@@ -123,8 +123,8 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 | `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t` | Fixed-width signed integers |
 | `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` | Fixed-width unsigned integers |
 | `f32` / `f64` | `f32` / `f64` | `float` / `double` | IEEE-754 floats |
-| `cstring` | `cstring` | `const char*` | **Use this for C ABI strings** (8 bytes on 64-bit) |
-| `string` | `string` | `const char*` | Legacy alias; note Odin `string` is 16 bytes (`{ptr, len}`), so prefer `cstring` at C boundaries |
+| `cstring` | `cstring` | `const char*` | Non-owning null-terminated C string (8 bytes on 64-bit); caller keeps buffer alive for call duration |
+| `stringview` | `string` | `BifrostStringView` | Non-owning 16-byte `{const char* data, intptr_t len}` C POD slice defined once in `bifrost_types.hpp` (implicitly converts to `std::string_view` in C++); raw `string` is rejected as a parse error |
 | `rawptr` | `rawptr` | `void*` | Untyped C pointer |
 | `void` | *(omitted on return)* | `void` | Return type only |
 
@@ -135,27 +135,27 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 Every generated `.hpp` file emits an export/import macro derived from the upper-cased module name (even when `"lib_path"` is omitted in SDL), so the same header works both when building `DaggerCore.dll` and when external C++ code calls into it alongside Odin's `foreign` bindings:
 
 ```cpp
-#ifndef RENDERCORE_API
+#ifndef DAGGERCORE_API
   #if defined(_WIN32)
-    #ifdef RENDERCORE_EXPORTS
-      #define RENDERCORE_API __declspec(dllexport)
+    #ifdef DAGGERCORE_EXPORTS
+      #define DAGGERCORE_API __declspec(dllexport)
     #else
-      #define RENDERCORE_API __declspec(dllimport)
+      #define DAGGERCORE_API __declspec(dllimport)
     #endif
   #else
-    #define RENDERCORE_API
+    #define DAGGERCORE_API
   #endif
 #endif
 ```
 
-- When compiling the DLL implementation in C++, define `<MODULE>_EXPORTS` (e.g., `RENDERCORE_EXPORTS`) so functions are exported.
+- When compiling `DaggerCore.dll` in C++, define `<MODULE>_EXPORTS` (e.g., `DAGGERCORE_EXPORTS`) so functions are exported.
 - When compiling external C++ consumers, leave it undefined so functions are imported.
 
 ---
 
 ## Generated Output Preview
 
-From [Example/example.sdl](Example/example.sdl), Bifrost generates `types.odin` + `api.odin` (for Odin) and `types.hpp` + `api.hpp` (for C++):
+From [Example/example.sdl](Example/example.sdl), Bifrost generates `types.odin` + `api.odin` (for Odin) and `bifrost_types.hpp` + `types.hpp` + `api.hpp` (for C++):
 
 **Odin (`types.odin` & `api.odin` — both in `package daggercore`):**
 
@@ -187,10 +187,22 @@ foreign DaggerCore {
 }
 ```
 
-**C++ (`types.hpp` & `api.hpp` — both in `namespace daggercore`):**
+**C++ (`bifrost_types.hpp`, `types.hpp` & `api.hpp`):**
 
 ```cpp
-// types.hpp
+// bifrost_types.hpp (generated once into --cpp <dir> for all modules)
+struct BifrostStringView {
+    const char* data;
+    intptr_t len;
+    operator std::string_view() const { return {data, static_cast<size_t>(len)}; }
+};
+static_assert(sizeof(BifrostStringView) == sizeof(void*) * 2, "BifrostStringView must be 2 pointers");
+static_assert(std::is_standard_layout_v<BifrostStringView>, "BifrostStringView must be standard-layout");
+static_assert(std::is_trivially_copyable_v<BifrostStringView>, "BifrostStringView must be trivially copyable");
+
+// types.hpp (namespace daggercore)
+#include "bifrost_types.hpp"
+
 struct DaggerRuntime;
 struct HostApi;
 struct RuntimeConfig;
@@ -238,6 +250,7 @@ Internal/Bifrost/
     │   └── declarations.odin   # opaque, handle, callback, struct, enum, proc, type rules
     └── Gen/                    # (package gen)
         ├── common.odin         # Extern type map builder and file writer
+        ├── primitives.odin     # Built-in primitive table and shared C-ABI types
         ├── odin.odin           # Odin binding emitter
         └── cpp.odin            # C++ header emitter
 ```

@@ -38,6 +38,7 @@ module DaggerCore "system:DaggerCore.lib" {
         struct RuntimeConfig {
             abi_version: u32;
             struct_size: u32;
+            app_name:    stringview;
             surface:     VkSurfaceKHR;
             extent:      VkExtent2D;
             clear_rgba:  [4]f32;
