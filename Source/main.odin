@@ -45,7 +45,7 @@ main :: proc() {
 
 	source_bytes, read_err := os.read_entire_file(options.src, arena_allocator)
 	if read_err != nil {
-		fmt.eprintfln("bifrost: cannot read '%s'", options.src)
+		fmt.eprintfln("bifrost: cannot read '%s': %v", options.src, read_err)
 		os.exit(1)
 	}
 

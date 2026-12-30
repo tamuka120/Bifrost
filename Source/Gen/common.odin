@@ -42,7 +42,8 @@ build_extern_map :: proc(
 // write_output_file writes `contents` to `<out_dir>/<base_name>.<extension>`,
 // preserving the casing of `base_name`. Creates `out_dir` (and any missing
 // parent directories) if needed.
-// On failure, prints an error tagged with `generator_name` to stderr and returns false.
+// On failure, prints the underlying OS error tagged with `generator_name` to
+// stderr and returns false.
 @(private = "package")
 write_output_file :: proc(
 	out_dir:        string,
@@ -54,7 +55,7 @@ write_output_file :: proc(
 	if !os.exists(out_dir) {
 		mkdir_err := os.make_directory_all(out_dir)
 		if mkdir_err != nil {
-			fmt.eprintfln("%s: failed to create directory '%s'", generator_name, out_dir)
+			fmt.eprintfln("%s: failed to create directory '%s': %v", generator_name, out_dir, mkdir_err)
 			return false
 		}
 	}
@@ -62,13 +63,13 @@ write_output_file :: proc(
 	file_name := fmt.tprintf("%s.%s", base_name, extension)
 	out_path, join_err := filepath.join({out_dir, file_name}, context.temp_allocator)
 	if join_err != nil {
-		fmt.eprintfln("%s: failed to build output path for '%s'", generator_name, file_name)
+		fmt.eprintfln("%s: failed to build output path for '%s': %v", generator_name, file_name, join_err)
 		return false
 	}
 
 	write_err := os.write_entire_file(out_path, transmute([]byte)contents)
 	if write_err != nil {
-		fmt.eprintfln("%s: failed to write '%s'", generator_name, out_path)
+		fmt.eprintfln("%s: failed to write '%s': %v", generator_name, out_path, write_err)
 		return false
 	}
 	return true
