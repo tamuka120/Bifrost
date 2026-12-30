@@ -279,6 +279,9 @@ parse_type :: proc(parser: ^Parser) -> ^ast.SDL_Type {
 		advance(parser)
 		type_node.kind = .Pointer
 		type_node.elem = parse_type(parser)
+		if type_node.elem.kind == .Named && type_node.elem.name == "void" {
+			record_error(parser, type_node.elem.loc, "'void' cannot be used as a pointer element type (use 'rawptr')")
+		}
 
 	case .LBracket:
 		advance(parser)
@@ -297,9 +300,15 @@ parse_type :: proc(parser: ^Parser) -> ^ast.SDL_Type {
 		}
 		expect(parser, .RBracket)
 		type_node.elem = parse_type(parser)
+		if type_node.elem.kind == .Named && type_node.elem.name == "void" {
+			record_error(parser, type_node.elem.loc, "'void' cannot be an array or slice element type")
+		}
 
 	case .Identifier:
 		identifier_token := advance(parser)
+		if identifier_token.text == "string" {
+			record_error(parser, identifier_token.loc, "'string' is not ABI-safe; use 'cstring' or 'stringview'")
+		}
 		type_node.kind = .Named
 		type_node.name = identifier_token.text
 

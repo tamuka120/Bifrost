@@ -260,7 +260,7 @@ write_odin_type :: proc(
 	case .Named:
 		if extern_spelling, found := extern_map[sdl_type.name]; found {
 			strings.write_string(builder, extern_spelling)
-		} else if primitive_spelling, is_primitive := lookup_odin_primitive(sdl_type.name); is_primitive {
+		} else if primitive_spelling, is_primitive := lookup_primitive(sdl_type.name, .Odin); is_primitive {
 			strings.write_string(builder, primitive_spelling)
 		} else {
 			strings.write_string(builder, sdl_type.name)
@@ -284,28 +284,4 @@ is_void_odin_type :: proc(sdl_type: ^ast.SDL_Type, extern_map: map[string]string
 	if sdl_type.kind != .Named do return false
 	if _, is_extern := extern_map[sdl_type.name]; is_extern do return false
 	return sdl_type.name == "void"
-}
-
-// lookup_odin_primitive maps SDL built-in type names to Odin's spellings.
-// Returns `found = false` for user-defined types so they pass through unchanged.
-@(private = "file")
-lookup_odin_primitive :: proc(type_name: string) -> (spelling: string, found: bool) {
-	switch type_name {
-	case "bool":   return "bool",   true
-	case "i8":     return "i8",     true
-	case "i16":    return "i16",    true
-	case "i32":    return "i32",    true
-	case "i64":    return "i64",    true
-	case "u8":     return "u8",     true
-	case "u16":    return "u16",    true
-	case "u32":    return "u32",    true
-	case "u64":    return "u64",    true
-	case "f32":     return "f32",     true
-	case "f64":     return "f64",     true
-	case "string":  return "string",  true
-	case "cstring": return "cstring", true
-	case "rawptr":  return "rawptr",  true
-	case "void":    return "",        true
-	case:           return "",        false
-	}
 }
