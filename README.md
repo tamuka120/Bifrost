@@ -35,7 +35,7 @@ Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
 Both `--odin` and `--cpp` are optional; omitting a flag skips generating that language.
 
 **Where files are written:**
-Bifrost writes `<BlockName>.odin` directly into `--odin <dir>` (preserving the casing from `file "BlockName"`), and writes `<BlockName>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
+Bifrost writes `<BlockName>.odin` directly into `--odin <dir>` (preserving the casing from `file "BlockName"`), and writes `<BlockName>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory (and any missing parent directories) if needed, and does **not** create nested `<module>/` subdirectories.
 
 ---
 
