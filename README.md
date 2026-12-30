@@ -35,7 +35,7 @@ Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
 Both `--odin` and `--cpp` are optional; omitting a flag skips generating that language.
 
 **Where files are written:**
-Bifrost writes `<BlockName>.odin` directly into `--odin <dir>` (preserving the casing from `file "BlockName"`), and writes `<BlockName>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory (and any missing parent directories) if needed, and does **not** create nested `<module>/` subdirectories.
+Bifrost writes `<BlockName>.odin` directly into `--odin <dir>` (preserving the casing from `file "BlockName"`), and writes `<BlockName>.hpp` plus one shared `BifrostTypes.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory (and any missing parent directories) if needed, and does **not** create nested `<module>/` subdirectories.
 
 ---
 
@@ -124,7 +124,7 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 | `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` | Fixed-width unsigned integers |
 | `f32` / `f64` | `f32` / `f64` | `float` / `double` | IEEE-754 floats |
 | `cstring` | `cstring` | `const char*` | Non-owning null-terminated C string (8 bytes on 64-bit); caller keeps buffer alive for call duration |
-| `stringview` | `string` | `BifrostStringView` | Non-owning 16-byte `{const char* data, intptr_t len}` C POD slice defined once in `bifrost_types.hpp` (implicitly converts to `std::string_view` in C++); raw `string` is rejected as a parse error |
+| `stringview` | `string` | `BifrostStringView` | Non-owning 16-byte `{const char* data, intptr_t len}` C POD slice defined once in `BifrostTypes.hpp` (implicitly converts to `std::string_view` in C++); raw `string` is rejected as a parse error |
 | `rawptr` | `rawptr` | `void*` | Untyped C pointer |
 | `void` | *(omitted on return)* | `void` | Return type only |
 
@@ -155,7 +155,7 @@ Every generated `.hpp` file emits an export/import macro derived from the upper-
 
 ## Generated Output Preview
 
-From [Example/example.sdl](Example/example.sdl), Bifrost generates `Types.odin` + `API.odin` (for Odin) and `bifrost_types.hpp` + `Types.hpp` + `API.hpp` (for C++):
+From [Example/example.sdl](Example/example.sdl), Bifrost generates `Types.odin` + `API.odin` (for Odin) and `BifrostTypes.hpp` + `Types.hpp` + `API.hpp` (for C++):
 
 **Odin (`Types.odin` & `API.odin` — both in `package DaggerCore`):**
 
@@ -188,10 +188,10 @@ foreign DaggerCore {
 }
 ```
 
-**C++ (`bifrost_types.hpp`, `Types.hpp` & `API.hpp`):**
+**C++ (`BifrostTypes.hpp`, `Types.hpp` & `API.hpp`):**
 
 ```cpp
-// bifrost_types.hpp (generated once into --cpp <dir> for all modules)
+// BifrostTypes.hpp (generated once into --cpp <dir> for all modules)
 struct BifrostStringView {
     const char* data;
     intptr_t len;
@@ -202,7 +202,7 @@ static_assert(std::is_standard_layout_v<BifrostStringView>, "BifrostStringView m
 static_assert(std::is_trivially_copyable_v<BifrostStringView>, "BifrostStringView must be trivially copyable");
 
 // Types.hpp (namespace DaggerCore)
-#include "bifrost_types.hpp"
+#include "BifrostTypes.hpp"
 
 struct DaggerRuntime;
 struct HostApi;

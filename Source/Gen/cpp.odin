@@ -13,7 +13,7 @@ import "core:strings"
 import "../ast"
 
 // emit_cpp generates C++ headers for every module in `sdl_file` inside `out_dir`,
-// plus a single shared `bifrost_types.hpp` defining common ABI types such as
+// plus a single shared `BifrostTypes.hpp` defining common ABI types such as
 // `BifrostStringView`. Continues across modules so all write errors are
 // reported in one pass; returns true only if every file succeeded.
 emit_cpp :: proc(sdl_file: ^ast.SDL_File, out_dir: string) -> bool {
@@ -26,7 +26,7 @@ emit_cpp :: proc(sdl_file: ^ast.SDL_File, out_dir: string) -> bool {
 	return all_succeeded
 }
 
-// emit_cpp_shared_types writes `<out_dir>/bifrost_types.hpp` once from
+// emit_cpp_shared_types writes `<out_dir>/BifrostTypes.hpp` once from
 // `SHARED_CPP_TYPES` so shared C-ABI types live in a single canonical header
 // across all modules and file blocks instead of being duplicated.
 @(private = "file")
@@ -71,7 +71,7 @@ emit_cpp_shared_types :: proc(out_dir: string) -> bool {
 
 	strings.write_string(&builder, "#endif // BIFROST_TYPES_HPP\n")
 
-	return write_output_file(out_dir, "bifrost_types", "hpp", strings.to_string(builder), "emit_cpp")
+	return write_output_file(out_dir, "BifrostTypes", "hpp", strings.to_string(builder), "emit_cpp")
 }
 
 // ---------------------------------------------------------------------------
@@ -186,7 +186,7 @@ emit_cpp_header :: proc(
 	fmt.sbprintf(builder, "#ifndef %s\n#define %s\n\n", guard_name, guard_name)
 	strings.write_string(builder, "#include <stdint.h>\n")
 	strings.write_string(builder, "#include <type_traits>\n")
-	strings.write_string(builder, "#include \"bifrost_types.hpp\"\n")
+	strings.write_string(builder, "#include \"BifrostTypes.hpp\"\n")
 
 	for include_decl in cpp_includes {
 		fmt.sbprintf(builder, "#include \"%s\"\n", include_decl.path)

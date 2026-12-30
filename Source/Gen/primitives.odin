@@ -1,6 +1,6 @@
 // primitives.odin
 // Central registry of built-in SDL primitive mappings and shared C-ABI types
-// emitted into `bifrost_types.hpp`.
+// emitted into `BifrostTypes.hpp`.
 //
 // Adding a new built-in ABI type (such as a slice or version header) only
 // requires adding one entry here rather than editing multiple switch blocks.
@@ -14,7 +14,7 @@ Builtin_Primitive :: struct {
 	cpp_spelling:  string,
 }
 
-// Shared_Cpp_Type describes one C-ABI helper struct emitted into `bifrost_types.hpp`.
+// Shared_Cpp_Type describes one C-ABI helper struct emitted into `BifrostTypes.hpp`.
 @(private = "package")
 Shared_Cpp_Type :: struct {
 	cpp_name:     string,   // Struct name in C++ (e.g., "BifrostStringView")
@@ -45,7 +45,7 @@ BUILTIN_PRIMITIVES :: [?]Builtin_Primitive{
 	{sdl_name = "void",       odin_spelling = "",           cpp_spelling = "void"},
 }
 
-// SHARED_CPP_TYPES lists every helper struct emitted once into `bifrost_types.hpp`.
+// SHARED_CPP_TYPES lists every helper struct emitted once into `BifrostTypes.hpp`.
 // `emit_cpp_shared_types` loops over this table and automatically generates the
 // include, docstring, struct body, and standard-layout / trivial-copyability checks.
 @(private = "package")
