@@ -49,6 +49,8 @@ write_output_file :: proc(
 	contents:       string,
 	generator_name: string,
 ) -> bool {
+	os.make_directory(out_dir)
+
 	lower_name := strings.to_lower(base_name, context.temp_allocator)
 	file_name  := fmt.tprintf("%s.%s", lower_name, extension)
 	out_path, join_err := filepath.join({out_dir, file_name}, context.temp_allocator)

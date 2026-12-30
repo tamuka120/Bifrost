@@ -6,6 +6,105 @@ package parser
 import "core:strconv"
 import "../ast"
 
+// parse_use parses `use "BlockName";`, declaring an explicit dependency on
+// another file block in the same module.
+@(private = "package")
+parse_use :: proc(parser: ^Parser) -> ast.SDL_Use {
+	use_decl: ast.SDL_Use
+	use_decl.loc = peek(parser).loc
+	expect(parser, .Kw_Use)
+
+	name_token, _ := expect(parser, .String_Literal)
+	use_decl.block_name = name_token.text
+	expect(parser, .Semicolon)
+	return use_decl
+}
+
+// parse_opaque parses `opaque Name;`, declaring an incomplete C-ABI struct
+// passed only by pointer.
+@(private = "package")
+parse_opaque :: proc(parser: ^Parser) -> ^ast.SDL_Opaque {
+	loc := peek(parser).loc
+	expect(parser, .Kw_Opaque)
+
+	name_token, _ := expect(parser, .Identifier)
+	expect(parser, .Semicolon)
+
+	opaque_decl := new(ast.SDL_Opaque, parser.allocator)
+	opaque_decl.loc  = loc
+	opaque_decl.name = name_token.text
+	return opaque_decl
+}
+
+// parse_handle parses `handle Name;`, declaring a strongly-typed 64-bit
+// value handle.
+@(private = "package")
+parse_handle :: proc(parser: ^Parser) -> ^ast.SDL_Handle {
+	loc := peek(parser).loc
+	expect(parser, .Kw_Handle)
+
+	name_token, _ := expect(parser, .Identifier)
+	expect(parser, .Semicolon)
+
+	handle_decl := new(ast.SDL_Handle, parser.allocator)
+	handle_decl.loc  = loc
+	handle_decl.name = name_token.text
+	return handle_decl
+}
+
+// parse_callback parses `callback Name(param, ...) [-> RetType];`, defining a
+// C-ABI function pointer type usable in structs and procedures.
+@(private = "package")
+parse_callback :: proc(parser: ^Parser) -> ^ast.SDL_Callback {
+	loc := peek(parser).loc
+	expect(parser, .Kw_Callback)
+
+	name_token, _ := expect(parser, .Identifier)
+	expect(parser, .LParen)
+
+	callback_decl := new(ast.SDL_Callback, parser.allocator)
+	callback_decl.loc    = loc
+	callback_decl.name   = name_token.text
+	callback_decl.params = make([dynamic]ast.SDL_Param, parser.allocator)
+
+	for peek(parser).kind != .RParen && peek(parser).kind != .EOF {
+		loop_start := parser.cursor
+
+		param: ast.SDL_Param
+		param.loc = peek(parser).loc
+
+		identifier_token, _ := expect(parser, .Identifier)
+		param.name = identifier_token.text
+		expect(parser, .Colon)
+		param.type = parse_type(parser)
+		if param.type.kind == .Named && param.type.name == "void" {
+			record_error(parser, param.type.loc, "'void' is only valid as a return type")
+		}
+		if param.type.kind == .Array {
+			record_error(parser, param.type.loc, "fixed-size arrays [N]T are only valid in struct fields")
+		}
+		append(&callback_decl.params, param)
+
+		if peek(parser).kind != .RParen {
+			expect(parser, .Comma)
+		}
+
+		ensure_progress(parser, loop_start)
+	}
+	expect(parser, .RParen)
+
+	if peek(parser).kind == .Arrow {
+		advance(parser)
+		ret_type := parse_type(parser)
+		if ret_type.kind == .Array {
+			record_error(parser, ret_type.loc, "fixed-size arrays [N]T cannot be returned from callbacks")
+		}
+		callback_decl.ret = ret_type
+	}
+	expect(parser, .Semicolon)
+	return callback_decl
+}
+
 // parse_struct parses `struct Name { field* }`, keeping fields in source order.
 // Guarantees forward progress on malformed fields so recovery cannot loop.
 @(private = "package")
@@ -59,10 +158,12 @@ parse_enum :: proc(parser: ^Parser) -> ^ast.SDL_Enum {
 			value_token, matched := expect(parser, .Integer_Literal)
 			if matched {
 				parsed_value, parsed_ok := strconv.parse_int(value_token.text)
-				if parsed_ok {
-					variant.value = i64(parsed_value)
-				} else {
+				if !parsed_ok {
 					record_error(parser, value_token.loc, "invalid integer literal '%s'", value_token.text)
+				} else if parsed_value < int(min(i32)) || parsed_value > int(max(i32)) {
+					record_error(parser, value_token.loc, "enum value '%s' exceeds 32-bit signed range", value_token.text)
+				} else {
+					variant.value = i64(parsed_value)
 				}
 			}
 		}
@@ -101,10 +202,16 @@ parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 		param.name = identifier_token.text
 		expect(parser, .Colon)
 		param.type = parse_type(parser)
+		if param.type.kind == .Named && param.type.name == "void" {
+			record_error(parser, param.type.loc, "'void' is only valid as a return type")
+		}
+		if param.type.kind == .Array {
+			record_error(parser, param.type.loc, "fixed-size arrays [N]T are only valid in struct fields")
+		}
 		append(&sdl_proc.params, param)
 
-		if peek(parser).kind == .Comma {
-			advance(parser)
+		if peek(parser).kind != .RParen {
+			expect(parser, .Comma)
 		}
 
 		ensure_progress(parser, loop_start)
@@ -113,7 +220,11 @@ parse_proc :: proc(parser: ^Parser) -> ^ast.SDL_Proc {
 
 	if peek(parser).kind == .Arrow {
 		advance(parser)
-		sdl_proc.ret = parse_type(parser)
+		ret_type := parse_type(parser)
+		if ret_type.kind == .Array {
+			record_error(parser, ret_type.loc, "fixed-size arrays [N]T cannot be returned from procs")
+		}
+		sdl_proc.ret = ret_type
 	}
 	expect(parser, .Semicolon)
 	return sdl_proc
@@ -143,6 +254,9 @@ parse_field :: proc(parser: ^Parser) -> ast.SDL_Field {
 
 	expect(parser, .Colon)
 	field.type = parse_type(parser)
+	if field.type.kind == .Named && field.type.name == "void" {
+		record_error(parser, field.type.loc, "'void' is not valid as a struct field type")
+	}
 	expect(parser, .Semicolon)
 
 	return field

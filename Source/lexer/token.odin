@@ -33,6 +33,10 @@ Token_Kind :: enum {
 	Kw_Struct,      // struct
 	Kw_Enum,        // enum
 	Kw_Proc,        // proc
+	Kw_Callback,    // callback
+	Kw_Opaque,      // opaque
+	Kw_Handle,      // handle
+	Kw_Use,         // use
 	Kw_File,        // file
 	Kw_Extern,      // extern
 	Kw_Odin_Import, // odin_import
@@ -58,6 +62,10 @@ lookup_keyword :: proc(text: string) -> Token_Kind {
 	case "struct":      return .Kw_Struct
 	case "enum":        return .Kw_Enum
 	case "proc":        return .Kw_Proc
+	case "callback":    return .Kw_Callback
+	case "opaque":      return .Kw_Opaque
+	case "handle":      return .Kw_Handle
+	case "use":         return .Kw_Use
 	case "file":        return .Kw_File
 	case "extern":      return .Kw_Extern
 	case "odin_import": return .Kw_Odin_Import

@@ -80,6 +80,9 @@ next_token :: proc(lex: ^Lexer) -> Token {
 			advance(lex)
 			return Token{.Arrow, lex.src[start:lex.cursor], loc}
 		}
+		if is_digit(peek(lex)) {
+			return scan_number(lex, start, loc)
+		}
 
 	case:
 		if is_digit(current_rune) {
@@ -145,11 +148,19 @@ skip_trivia :: proc(lex: ^Lexer) {
 }
 
 // scan_string consumes characters after an opening `"` up to the closing `"`.
-// Returns .String_Literal with the inner text (quotes stripped), or .Invalid
-// if end-of-input is reached before a closing quote.
+// Supports backslash escapes (`\"`, `\\`) so embedded quotes do not terminate
+// the literal early. Returns .String_Literal with outer quotes stripped, or
+// .Invalid if end-of-input is reached before a closing quote.
 @(private = "file")
 scan_string :: proc(lex: ^Lexer, start: int, loc: ast.Source_Loc) -> Token {
 	for peek(lex) != '"' && peek(lex) != 0 {
+		if peek(lex) == '\\' {
+			advance(lex)
+			if peek(lex) != 0 {
+				advance(lex)
+			}
+			continue
+		}
 		advance(lex)
 	}
 	if peek(lex) != '"' {

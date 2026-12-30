@@ -42,6 +42,9 @@ init :: proc(parser: ^Parser, tokens: []lexer.Token, allocator := context.alloca
 // .EOF sentinel token so callers never need separate bounds checks.
 @(private = "package")
 peek :: proc(parser: ^Parser) -> lexer.Token {
+	if len(parser.tokens) == 0 {
+		return lexer.Token{kind = .EOF}
+	}
 	if parser.cursor >= len(parser.tokens) {
 		return parser.tokens[len(parser.tokens) - 1]
 	}

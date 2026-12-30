@@ -59,8 +59,17 @@ emit_odin_file_block :: proc(
 
 	emit_odin_header(&builder, package_name, module_decl.odin_imports[:])
 
+	for opaque_decl in file_block.opaques {
+		emit_odin_opaque(&builder, opaque_decl)
+	}
+	for handle_decl in file_block.handles {
+		emit_odin_handle(&builder, handle_decl)
+	}
 	for enum_decl in file_block.enums {
 		emit_odin_enum(&builder, enum_decl)
+	}
+	for callback_decl in file_block.callbacks {
+		emit_odin_callback(&builder, callback_decl, extern_map)
 	}
 	for struct_decl in file_block.structs {
 		emit_odin_struct(&builder, struct_decl, extern_map)
@@ -95,6 +104,47 @@ emit_odin_header :: proc(
 		}
 		strings.write_string(builder, "\n")
 	}
+}
+
+// emit_odin_opaque writes one `Name :: distinct rawptr` declaration for an opaque
+// C-ABI object handle, with a pointer-size assertion.
+@(private = "file")
+emit_odin_opaque :: proc(builder: ^strings.Builder, opaque_decl: ^ast.SDL_Opaque) {
+	fmt.sbprintf(builder, "%s :: distinct rawptr\n", opaque_decl.name)
+	fmt.sbprintf(builder, "#assert(size_of(%s) == size_of(rawptr))\n\n", opaque_decl.name)
+}
+
+// emit_odin_handle writes one `Name :: distinct u64` declaration with an
+// 8-byte compile-time size assertion matching C++ `enum class : uint64_t`.
+@(private = "file")
+emit_odin_handle :: proc(builder: ^strings.Builder, handle_decl: ^ast.SDL_Handle) {
+	fmt.sbprintf(builder, "%s :: distinct u64\n", handle_decl.name)
+	fmt.sbprintf(builder, "#assert(size_of(%s) == 8)\n\n", handle_decl.name)
+}
+
+// emit_odin_callback writes one `Name :: #type proc "c" (...)` function-pointer
+// type alias suitable for storing inside ABI structs such as host callback tables.
+@(private = "file")
+emit_odin_callback :: proc(
+	builder:       ^strings.Builder,
+	callback_decl: ^ast.SDL_Callback,
+	extern_map:    map[string]string,
+) {
+	fmt.sbprintf(builder, "%s :: #type proc \"c\" (", callback_decl.name)
+	for param, param_index in callback_decl.params {
+		if param_index > 0 {
+			strings.write_string(builder, ", ")
+		}
+		fmt.sbprintf(builder, "%s: ", param.name)
+		write_odin_type(builder, param.type, extern_map)
+	}
+	strings.write_string(builder, ")")
+
+	if return_type, has_return := callback_decl.ret.?; has_return && !is_void_odin_type(return_type, extern_map) {
+		strings.write_string(builder, " -> ")
+		write_odin_type(builder, return_type, extern_map)
+	}
+	strings.write_string(builder, "\n\n")
 }
 
 // emit_odin_enum writes one `Name :: enum i32 { ... }` declaration with a
@@ -144,7 +194,9 @@ emit_odin_procs :: proc(
 
 	emit_foreign := lib_path != ""
 	if emit_foreign {
+		namespace_name := strings.to_lower(module_name, context.temp_allocator)
 		fmt.sbprintf(builder, "foreign import %s \"%s\"\n\n", module_name, lib_path)
+		fmt.sbprintf(builder, "@(link_prefix=\"%s_\")\n", namespace_name)
 		fmt.sbprintf(builder, "foreign %s {{\n", module_name)
 	}
 
@@ -158,6 +210,8 @@ emit_odin_procs :: proc(
 }
 
 // emit_odin_proc writes a single procedure signature directly into `builder`.
+// Inside a `foreign` block, emits `<name> :: proc(...) ---`.
+// Outside a `foreign` block, emits a proc-type alias `<name> :: #type proc(...)`.
 @(private = "file")
 emit_odin_proc :: proc(
 	builder:      ^strings.Builder,
@@ -165,8 +219,9 @@ emit_odin_proc :: proc(
 	emit_foreign: bool,
 	extern_map:   map[string]string,
 ) {
-	indent := emit_foreign ? "    " : ""
-	fmt.sbprintf(builder, "%s%s :: proc(", indent, proc_decl.name)
+	indent   := emit_foreign ? "    " : ""
+	type_tag := emit_foreign ? "" : "#type "
+	fmt.sbprintf(builder, "%s%s :: %sproc(", indent, proc_decl.name, type_tag)
 
 	for param, param_index in proc_decl.params {
 		if param_index > 0 {
@@ -245,10 +300,12 @@ lookup_odin_primitive :: proc(type_name: string) -> (spelling: string, found: bo
 	case "u16":    return "u16",    true
 	case "u32":    return "u32",    true
 	case "u64":    return "u64",    true
-	case "f32":    return "f32",    true
-	case "f64":    return "f64",    true
-	case "string": return "string", true
-	case "void":   return "",       true
-	case:          return "",       false
+	case "f32":     return "f32",     true
+	case "f64":     return "f64",     true
+	case "string":  return "string",  true
+	case "cstring": return "cstring", true
+	case "rawptr":  return "rawptr",  true
+	case "void":    return "",        true
+	case:           return "",        false
 	}
 }

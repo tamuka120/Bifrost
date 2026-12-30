@@ -4,10 +4,16 @@
 //
 // Grammar overview:
 //   file       = module*
-//   module     = 'module' IDENT STRING_LIT '{' directive* file_block* '}'
-//   file_block = 'file'   STRING_LIT '{' (struct | enum | proc)* '}'
+//   module     = 'module' IDENT STRING_LIT? '{' directive* file_block* '}'
+//   directive  = 'odin_import' IDENT? STRING_LIT | 'cpp_include' STRING_LIT
+//              | 'extern' IDENT 'odin' STRING_LIT 'cpp' STRING_LIT
+//   file_block = 'file' STRING_LIT '{' (use | opaque | handle | callback | struct | enum | proc)* '}'
+//   use        = 'use' STRING_LIT ';'
+//   opaque     = 'opaque' IDENT ';'
+//   handle     = 'handle' IDENT ';'
+//   callback   = 'callback' IDENT '(' params? ')' ('->' type)? ';'
 //   struct     = 'struct' IDENT '{' field* '}'
-//   enum       = 'enum'   IDENT '{' variant* '}'
+//   enum       = 'enum'   IDENT '{' (IDENT ('=' INT)? ';')* '}'
 //   proc       = 'proc'   IDENT '(' params? ')' ('->' type)? ';'
 //   type       = IDENT | '^' type | '[' INT ']' type | '[' ']' type
 //
@@ -68,13 +74,50 @@ SDL_Extern_Type :: struct {
 
 // SDL_File_Block represents `file "Name" { ... }` inside a module.
 // Each file block produces a separate `<Name>.odin` / `<Name>.hpp` output file,
-// letting large modules split structs, enums, and procs across multiple files.
+// letting large modules split structs, enums, opaque types, handles, callbacks,
+// and procs across multiple files.
 SDL_File_Block :: struct {
-	loc:     Source_Loc,
-	name:    string, // Output base name (e.g., "Bridge" or "Types")
-	structs: [dynamic]^SDL_Struct,
-	enums:   [dynamic]^SDL_Enum,
-	procs:   [dynamic]^SDL_Proc,
+	loc:       Source_Loc,
+	name:      string, // Output base name (e.g., "Types" or "API")
+	uses:      [dynamic]SDL_Use,
+	opaques:   [dynamic]^SDL_Opaque,
+	handles:   [dynamic]^SDL_Handle,
+	callbacks: [dynamic]^SDL_Callback,
+	structs:   [dynamic]^SDL_Struct,
+	enums:     [dynamic]^SDL_Enum,
+	procs:     [dynamic]^SDL_Proc,
+}
+
+// SDL_Use represents `use "BlockName";` inside a file block.
+// Declares an explicit dependency on another `file` block in the same module,
+// causing C++ output to `#include "<lowercase(BlockName)>.hpp"`.
+SDL_Use :: struct {
+	loc:        Source_Loc,
+	block_name: string,
+}
+
+// SDL_Opaque represents `opaque Name;`, declaring an incomplete C-ABI struct
+// (`struct Name;` in C++, `Name :: distinct rawptr` in Odin).
+SDL_Opaque :: struct {
+	loc:  Source_Loc,
+	name: string,
+}
+
+// SDL_Handle represents `handle Name;`, declaring a strongly-typed 64-bit
+// value handle (`enum class Name : uint64_t` in C++, `Name :: distinct u64`
+// in Odin) for pooled or generation-checked resources.
+SDL_Handle :: struct {
+	loc:  Source_Loc,
+	name: string,
+}
+
+// SDL_Callback represents `callback Name(params) [-> RetType];`, emitting a
+// C-ABI function pointer type (`extern "C" typedef` in C++, `#type proc "c"` in Odin).
+SDL_Callback :: struct {
+	loc:    Source_Loc,
+	name:   string,
+	params: [dynamic]SDL_Param,
+	ret:    Maybe(^SDL_Type),
 }
 
 // Type_Kind distinguishes the four syntactic forms an SDL type can take.

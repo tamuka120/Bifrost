@@ -70,10 +70,64 @@ parse_module :: proc(parser: ^Parser) -> ^ast.SDL_Module {
 		}
 	}
 	expect(parser, .RBrace)
+	validate_module_uses(parser, sdl_module)
 	return sdl_module
 }
 
-// parse_odin_import parses `odin_import Alias "path"`, recording an Odin
+// validate_module_uses verifies that every `use "BlockName";` inside a file
+// block refers to a distinct `file "BlockName"` declared in the same module,
+// and rejects self-includes and duplicate `use` directives.
+@(private = "file")
+validate_module_uses :: proc(parser: ^Parser, sdl_module: ^ast.SDL_Module) {
+	for file_block in sdl_module.file_blocks {
+		for use_decl, use_index in file_block.uses {
+			if use_decl.block_name == file_block.name {
+				record_error(
+					parser,
+					use_decl.loc,
+					"file block '%s' cannot use itself",
+					file_block.name,
+				)
+				continue
+			}
+
+			is_duplicate := false
+			for prev_index := 0; prev_index < use_index; prev_index += 1 {
+				if file_block.uses[prev_index].block_name == use_decl.block_name {
+					record_error(
+						parser,
+						use_decl.loc,
+						"duplicate use directive for '%s' in file block '%s'",
+						use_decl.block_name,
+						file_block.name,
+					)
+					is_duplicate = true
+					break
+				}
+			}
+			if is_duplicate do continue
+
+			found := false
+			for candidate in sdl_module.file_blocks {
+				if candidate.name == use_decl.block_name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				record_error(
+					parser,
+					use_decl.loc,
+					"unknown file block '%s' in use directive (not found in module '%s')",
+					use_decl.block_name,
+					sdl_module.name,
+				)
+			}
+		}
+	}
+}
+
+// parse_odin_import parses `odin_import [Alias] "path"`, recording an Odin
 // import directive to emit at the top of every file in the module.
 @(private = "file")
 parse_odin_import :: proc(parser: ^Parser) -> ast.SDL_Odin_Import {
@@ -81,8 +135,10 @@ parse_odin_import :: proc(parser: ^Parser) -> ast.SDL_Odin_Import {
 	import_decl.loc = peek(parser).loc
 	expect(parser, .Kw_Odin_Import)
 
-	alias_token, _ := expect(parser, .Identifier)
-	import_decl.alias = alias_token.text
+	if peek(parser).kind == .Identifier {
+		alias_token := advance(parser)
+		import_decl.alias = alias_token.text
+	}
 
 	path_token, _ := expect(parser, .String_Literal)
 	import_decl.path = path_token.text
@@ -126,7 +182,7 @@ parse_extern_type :: proc(parser: ^Parser) -> ast.SDL_Extern_Type {
 	return extern_decl
 }
 
-// parse_file_block parses `file "Name" { (struct | enum | proc)* }`.
+// parse_file_block parses `file "Name" { (use | opaque | handle | callback | struct | enum | proc)* }`.
 // The quoted name determines the generated output file's base name.
 // Unknown tokens inside the block record an error and are skipped.
 @(private = "file")
@@ -138,17 +194,25 @@ parse_file_block :: proc(parser: ^Parser) -> ^ast.SDL_File_Block {
 	expect(parser, .LBrace)
 
 	file_block := new(ast.SDL_File_Block, parser.allocator)
-	file_block.loc     = loc
-	file_block.name    = name_token.text
-	file_block.structs = make([dynamic]^ast.SDL_Struct, parser.allocator)
-	file_block.enums   = make([dynamic]^ast.SDL_Enum,   parser.allocator)
-	file_block.procs   = make([dynamic]^ast.SDL_Proc,   parser.allocator)
+	file_block.loc       = loc
+	file_block.name      = name_token.text
+	file_block.uses      = make([dynamic]ast.SDL_Use,       parser.allocator)
+	file_block.opaques   = make([dynamic]^ast.SDL_Opaque,   parser.allocator)
+	file_block.handles   = make([dynamic]^ast.SDL_Handle,   parser.allocator)
+	file_block.callbacks = make([dynamic]^ast.SDL_Callback, parser.allocator)
+	file_block.structs   = make([dynamic]^ast.SDL_Struct,   parser.allocator)
+	file_block.enums     = make([dynamic]^ast.SDL_Enum,     parser.allocator)
+	file_block.procs     = make([dynamic]^ast.SDL_Proc,     parser.allocator)
 
 	for peek(parser).kind != .RBrace && peek(parser).kind != .EOF {
 		#partial switch peek(parser).kind {
-		case .Kw_Struct: append(&file_block.structs, parse_struct(parser))
-		case .Kw_Enum:   append(&file_block.enums,   parse_enum(parser))
-		case .Kw_Proc:   append(&file_block.procs,   parse_proc(parser))
+		case .Kw_Use:      append(&file_block.uses,      parse_use(parser))
+		case .Kw_Opaque:   append(&file_block.opaques,   parse_opaque(parser))
+		case .Kw_Handle:   append(&file_block.handles,   parse_handle(parser))
+		case .Kw_Callback: append(&file_block.callbacks, parse_callback(parser))
+		case .Kw_Struct:   append(&file_block.structs,   parse_struct(parser))
+		case .Kw_Enum:     append(&file_block.enums,     parse_enum(parser))
+		case .Kw_Proc:     append(&file_block.procs,     parse_proc(parser))
 		case:
 			bad_token := peek(parser)
 			record_error(parser, bad_token.loc, "unexpected token '%s' inside file block", bad_token.text)
