@@ -3,7 +3,7 @@
 //
 // Walks a parsed SDL_File AST and writes one .odin file per SDL_File_Block into
 // the directory specified by `--odin`. All blocks in the same module share the
-// lower-cased module name as their `package` declaration.
+// module's name (preserving its casing) as their `package` declaration.
 package gen
 
 import "core:fmt"
@@ -28,16 +28,15 @@ emit_odin :: proc(sdl_file: ^ast.SDL_File, out_dir: string) -> bool {
 // ---------------------------------------------------------------------------
 
 // emit_odin_module emits all file blocks belonging to `module_decl`.
-// All blocks share the lower-cased module name as their Odin package name
-// and share the module's extern type map.
+// All blocks share `module_decl.name` as their Odin package name (preserving
+// its casing) and share the module's extern type map.
 @(private = "file")
 emit_odin_module :: proc(module_decl: ^ast.SDL_Module, out_dir: string) -> bool {
-	package_name := strings.to_lower(module_decl.name, context.temp_allocator)
-	extern_map   := build_extern_map(module_decl.extern_types[:], .Odin)
+	extern_map := build_extern_map(module_decl.extern_types[:], .Odin)
 
 	all_succeeded := true
 	for file_block in module_decl.file_blocks {
-		if !emit_odin_file_block(file_block, module_decl, package_name, extern_map, out_dir) {
+		if !emit_odin_file_block(file_block, module_decl, module_decl.name, extern_map, out_dir) {
 			all_succeeded = false
 		}
 	}
@@ -194,9 +193,9 @@ emit_odin_procs :: proc(
 
 	emit_foreign := lib_path != ""
 	if emit_foreign {
-		namespace_name := strings.to_lower(module_name, context.temp_allocator)
+		symbol_prefix := strings.to_lower(module_name, context.temp_allocator)
 		fmt.sbprintf(builder, "foreign import %s \"%s\"\n\n", module_name, lib_path)
-		fmt.sbprintf(builder, "@(link_prefix=\"%s_\")\n", namespace_name)
+		fmt.sbprintf(builder, "@(link_prefix=\"%s_\")\n", symbol_prefix)
 		fmt.sbprintf(builder, "foreign %s {{\n", module_name)
 	}
 

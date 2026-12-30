@@ -3,9 +3,9 @@
 //
 // Walks a parsed SDL_File AST and writes one .hpp file per SDL_File_Block into
 // the directory specified by `--cpp`. All blocks in the same module share the
-// lower-cased module name as their C++ namespace, emit a DLL export/import
-// macro (`<MODULE>_API`), and prefix `extern "C"` functions with `<namespace>_`
-// to avoid link-time collisions across modules.
+// module's name (preserving its casing) as their C++ namespace, emit a DLL
+// export/import macro (`<MODULE>_API`), and prefix `extern "C"` functions with
+// `<lowercase(module)>_` to avoid link-time collisions across modules.
 package gen
 
 import "core:fmt"
@@ -79,18 +79,19 @@ emit_cpp_shared_types :: proc(out_dir: string) -> bool {
 // ---------------------------------------------------------------------------
 
 // emit_cpp_module emits all file blocks belonging to `module_decl`.
-// All blocks share the lower-cased module name as their C++ namespace and
-// share the module's extern type map and opaque-handle set.
+// All blocks share `module_decl.name` as their C++ namespace (preserving
+// its casing) and share the module's extern type map and opaque-handle set.
 @(private = "file")
 emit_cpp_module :: proc(module_decl: ^ast.SDL_Module, out_dir: string) -> bool {
-	namespace_name := strings.to_lower(module_decl.name, context.temp_allocator)
+	namespace_name := module_decl.name
+	symbol_prefix  := strings.to_lower(module_decl.name, context.temp_allocator)
 	upper_module   := strings.to_upper(module_decl.name, context.temp_allocator)
 	extern_map     := build_extern_map(module_decl.extern_types[:], .Cpp)
 	opaque_set     := build_opaque_set(module_decl.file_blocks[:])
 
 	all_succeeded := true
 	for file_block in module_decl.file_blocks {
-		if !emit_cpp_file_block(file_block, namespace_name, upper_module, module_decl.cpp_includes[:], extern_map, opaque_set, out_dir) {
+		if !emit_cpp_file_block(file_block, namespace_name, symbol_prefix, upper_module, module_decl.cpp_includes[:], extern_map, opaque_set, out_dir) {
 			all_succeeded = false
 		}
 	}
@@ -118,6 +119,7 @@ build_opaque_set :: proc(
 emit_cpp_file_block :: proc(
 	file_block:     ^ast.SDL_File_Block,
 	namespace_name: string,
+	symbol_prefix:  string,
 	upper_module:   string,
 	cpp_includes:   []ast.SDL_Cpp_Include,
 	extern_map:     map[string]string,
@@ -154,7 +156,7 @@ emit_cpp_file_block :: proc(
 	for struct_decl in file_block.structs {
 		emit_cpp_struct(&builder, struct_decl, extern_map, opaque_set)
 	}
-	emit_cpp_procs(&builder, file_block.procs[:], namespace_name, api_macro, extern_map, opaque_set)
+	emit_cpp_procs(&builder, file_block.procs[:], symbol_prefix, api_macro, extern_map, opaque_set)
 
 	fmt.sbprintf(&builder, "}} // namespace %s\n\n", namespace_name)
 	fmt.sbprintf(&builder, "#endif // %s\n", guard_name)
@@ -299,32 +301,32 @@ emit_cpp_struct :: proc(
 // file block inside `extern "C" { ... }`.
 @(private = "file")
 emit_cpp_procs :: proc(
-	builder:        ^strings.Builder,
-	procs:          []^ast.SDL_Proc,
-	namespace_name: string,
-	api_macro:      string,
-	extern_map:     map[string]string,
-	opaque_set:     map[string]struct{},
+	builder:       ^strings.Builder,
+	procs:         []^ast.SDL_Proc,
+	symbol_prefix: string,
+	api_macro:     string,
+	extern_map:    map[string]string,
+	opaque_set:    map[string]struct{},
 ) {
 	if len(procs) == 0 do return
 
 	strings.write_string(builder, "extern \"C\" {\n\n")
 	for proc_decl in procs {
-		emit_cpp_proc(builder, proc_decl, namespace_name, api_macro, extern_map, opaque_set)
+		emit_cpp_proc(builder, proc_decl, symbol_prefix, api_macro, extern_map, opaque_set)
 	}
 	strings.write_string(builder, "\n} // extern \"C\"\n\n")
 }
 
-// emit_cpp_proc writes one `<API> <ret> <namespace>_<name>(<params>);` declaration
-// directly into `builder`.
+// emit_cpp_proc writes one `<API> <ret> <symbol_prefix>_<name>(<params>);`
+// declaration directly into `builder`.
 @(private = "file")
 emit_cpp_proc :: proc(
-	builder:        ^strings.Builder,
-	proc_decl:      ^ast.SDL_Proc,
-	namespace_name: string,
-	api_macro:      string,
-	extern_map:     map[string]string,
-	opaque_set:     map[string]struct{},
+	builder:       ^strings.Builder,
+	proc_decl:     ^ast.SDL_Proc,
+	symbol_prefix: string,
+	api_macro:     string,
+	extern_map:    map[string]string,
+	opaque_set:    map[string]struct{},
 ) {
 	fmt.sbprintf(builder, "%s ", api_macro)
 	if return_type, has_return := proc_decl.ret.?; has_return {
@@ -333,7 +335,7 @@ emit_cpp_proc :: proc(
 		strings.write_string(builder, "void")
 	}
 
-	fmt.sbprintf(builder, " %s_%s(", namespace_name, proc_decl.name)
+	fmt.sbprintf(builder, " %s_%s(", symbol_prefix, proc_decl.name)
 
 	for param, param_index in proc_decl.params {
 		if param_index > 0 {

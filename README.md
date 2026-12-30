@@ -50,8 +50,8 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 ### 1. Module & File Directives
 
 - **`module Name ["lib_path"] { ... }`**
-  Groups one or more `file` blocks under a shared Odin `package <lowercase(Name)>` and C++ `namespace <lowercase(Name)>`.
-  - If `"lib_path"` is provided (e.g., `"system:DaggerCore.lib"`), `proc` declarations in Odin are emitted inside a `foreign import` / `@(link_prefix="<namespace>_") foreign` block so they link directly to C++'s `<namespace>_<proc>` symbols.
+  Groups one or more `file` blocks under a shared Odin `package Name` and C++ `namespace Name` (preserving `Name` casing).
+  - If `"lib_path"` is provided (e.g., `"system:DaggerCore.lib"`), `proc` declarations in Odin are emitted inside a `foreign import` / `@(link_prefix="<lowercase(module)>_") foreign` block so they link directly to C++'s `<lowercase(module)>_<proc>` symbols.
   - If `"lib_path"` is omitted, `proc` declarations in Odin are emitted as `#type proc(...)` procedure-type aliases.
 
 - **`odin_import [Alias] "path"`**
@@ -103,8 +103,8 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 
 - **`proc name(param: Type, ...) [-> RetType];`**
   Declares an exported function in the module's library.
-  - **In Odin:** Emits inside `@(link_prefix="<namespace>_") foreign <Module> { ... }` (when `"lib_path"` is set) with `---`, or as `name :: #type proc(...)` when `"lib_path"` is omitted.
-  - **In C++:** Emits inside `extern "C" { ... }` prefixed with `<MODULE>_API` and `<namespace>_<name>(...)` to avoid link-time symbol collisions across modules.
+  - **In Odin:** Emits inside `@(link_prefix="<lowercase(module)>_") foreign <Module> { ... }` (when `"lib_path"` is set) with `---`, or as `name :: #type proc(...)` when `"lib_path"` is omitted.
+  - **In C++:** Emits inside `extern "C" { ... }` prefixed with `<MODULE>_API` and `<lowercase(module)>_<name>(...)` to avoid link-time symbol collisions across modules.
 
 ---
 
@@ -157,10 +157,11 @@ Every generated `.hpp` file emits an export/import macro derived from the upper-
 
 From [Example/example.sdl](Example/example.sdl), Bifrost generates `Types.odin` + `API.odin` (for Odin) and `bifrost_types.hpp` + `Types.hpp` + `API.hpp` (for C++):
 
-**Odin (`Types.odin` & `API.odin` — both in `package daggercore`):**
+**Odin (`Types.odin` & `API.odin` — both in `package DaggerCore`):**
 
 ```odin
 // Types.odin
+package DaggerCore
 DaggerRuntime :: distinct rawptr
 #assert(size_of(DaggerRuntime) == size_of(rawptr))
 
@@ -200,7 +201,7 @@ static_assert(sizeof(BifrostStringView) == sizeof(void*) * 2, "BifrostStringView
 static_assert(std::is_standard_layout_v<BifrostStringView>, "BifrostStringView must be standard-layout");
 static_assert(std::is_trivially_copyable_v<BifrostStringView>, "BifrostStringView must be trivially copyable");
 
-// Types.hpp (namespace daggercore)
+// Types.hpp (namespace DaggerCore)
 #include "bifrost_types.hpp"
 
 struct DaggerRuntime;
