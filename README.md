@@ -1,12 +1,14 @@
 # Bifrost
 
-Bifrost is a command-line code generator that reads **SDL** (Service Definition Language) source files and emits matching **Odin** bindings (`.odin`) and **C++** headers (`.hpp`) from a single source of truth.
+Bifrost is a command-line code generator that reads **SDL** (Service Definition Language) files and generates matching **Odin** bindings (`.odin`) and **C++** headers (`.hpp`) from a single source of truth.
 
-It is designed for FFI boundaries in the Dagger engine: keeping enum sizes, struct layouts, DLL export macros, and foreign procedure signatures in sync between Odin and C++.
+It exists to keep FFI boundaries in Dagger safe and consistent: instead of maintaining `.odin` structs and C++ headers by hand (where sizes, enum widths, or calling conventions can silently drift), you define the contract once in `.sdl` and generate both sides.
 
 ---
 
 ## Build & Test Commands
+
+Run from the **Dagger repository root** with the `odin` compiler on `PATH` (and MSVC / Windows SDK environment available for linking on Windows):
 
 ```powershell
 # Build Bifrost
@@ -26,159 +28,189 @@ Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
 
 | Flag | Description |
 | :--- | :--- |
-| *(positional)* | Path to the `.sdl` source file (required) |
-| `--odin <dir>` | Directory to write generated `.odin` files into |
-| `--cpp <dir>` | Directory to write generated `.hpp` files into |
+| *(positional)* | Path to the `.sdl` source file (required). |
+| `--odin <dir>` | Output directory where `.odin` files are written. |
+| `--cpp <dir>` | Output directory where `.hpp` files are written. |
 
-Both `--odin` and `--cpp` are optional; if an output flag is omitted, that code-generation stage is skipped.
+Both `--odin` and `--cpp` are optional; omitting a flag skips generating that language.
 
-**Example:**
-```powershell
-Internal/Bifrost/Bifrost.exe Source/Mantle/Bindings/Core/SDL/Core.sdl --odin Source/Mantle/Bindings/Core/RenderCore --cpp Generated/Cpp
-```
+**Where files are written:**
+Bifrost writes `<lowercase(block_name)>.odin` directly into `--odin <dir>` and `<lowercase(block_name)>.hpp` directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
 
 ---
 
 ## SDL Language Reference
 
-An SDL file contains one or more `module` blocks. Each module can declare imports/includes/extern mappings and contains one or more named `file` blocks. Every `file` block produces one `.odin` and/or `.hpp` file.
+An `.sdl` file contains one or more `module` blocks. Inside a `module`, you declare:
+1. Optional module-wide directives (`odin_import`, `cpp_include`, `extern`).
+2. One or more `file "BlockName" { ... }` blocks, each representing one output file pair (`<block>.odin` and `<block>.hpp`).
 
-```sdl
-// graphics.sdl
+See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 
-module Graphics "system:Graphics.lib" {
-    odin_import Vulkan "vendor:vulkan"
-    cpp_include "vulkan/vulkan.h"
+### 1. Module & File Directives
 
-    extern VkSurfaceKHR odin "Vulkan.SurfaceKHR" cpp "VkSurfaceKHR"
+- **`module Name ["lib_path"] { ... }`**
+  Groups one or more `file` blocks under a shared Odin `package <lowercase(Name)>` and C++ `namespace <lowercase(Name)>`.
+  - If `"lib_path"` is provided (e.g., `"system:DaggerCore.lib"`), `proc` declarations in Odin are emitted inside a `foreign import` / `@(link_prefix="<namespace>_") foreign` block so they link directly to C++'s `<namespace>_<proc>` symbols.
+  - If `"lib_path"` is omitted, `proc` declarations in Odin are emitted as `#type proc(...)` procedure-type aliases.
 
-    file "Types" {
-        enum PixelFormat {
-            RGBA8;
-            RGB8;
-            Depth32 = 100;
-        }
+- **`odin_import [Alias] "path"`**
+  Emits `import Alias "path"` (or `import "path"` if `Alias` is omitted) at the top of every `.odin` file in the module.
 
-        struct Viewport {
-            x:      i32;
-            y:      i32;
-            width:  u32;
-            height: u32;
-            matrix: [16]f32;
-        }
-    }
+- **`cpp_include "path"`**
+  Emits `#include "path"` at the top of every `.hpp` file in the module.
 
-    file "API" {
-        proc set_viewport(surface: VkSurfaceKHR, vp: ^Viewport) -> bool;
-        proc clear(color: u32);
-    }
-}
-```
+- **`extern SdlName odin "OdinType" cpp "CppType"`**
+  Maps an external type that Bifrost does not generate (such as `VkSurfaceKHR`) to its spelling in Odin (`Vulkan.SurfaceKHR`) and C++ (`VkSurfaceKHR`).
 
-### Module Directives
+- **`file "BlockName" { ... }`**
+  Groups declarations into `<lowercase(BlockName)>.odin` and `<lowercase(BlockName)>.hpp`.
 
-| Directive | Purpose |
-| :--- | :--- |
-| `module Name ["lib_path"] { ... }` | Defines a module. All `file` blocks inside share `lowercase(Name)` as their Odin `package` and C++ `namespace`. Supplying `"lib_path"` (e.g. `"system:Core.lib"`) causes Odin procedures to be emitted inside a `foreign import` / `foreign` block. |
-| `odin_import Alias "path"` | Emits `import Alias "path"` at the top of every `.odin` file in the module. |
-| `cpp_include "path"` | Emits `#include "path"` at the top of every `.hpp` file in the module. |
-| `extern SdlName odin "OdinType" cpp "CppType"` | Maps an SDL type identifier to different spellings in Odin and C++. |
-| `file "BlockName" { ... }` | Groups `enum`, `struct`, and `proc` declarations into `<lowercase(BlockName)>.odin` and `<lowercase(BlockName)>.hpp`. |
-
-### Type Expressions
-
-| SDL Syntax | Odin Output | C++ Output | Notes |
-| :--- | :--- | :--- | :--- |
-| `Name` | `Name` (or extern/primitive) | `Name` (or extern/primitive) | Built-in or user-defined type |
-| `^T` | `^T` | `T*` | Pointer to `T` |
-| `[N]T` | `[N]T` | `T name[N]` (in structs) | Fixed-size array (`N` must be `> 0`) |
-| `[]T` | `[]T` | `T*` | Slice; C++ callers pass a separate count |
-
-### Built-in Primitives
-
-| SDL | Odin | C++ |
-| :--- | :--- | :--- |
-| `bool` | `bool` | `bool` |
-| `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t` |
-| `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` |
-| `f32` / `f64` | `f32` / `f64` | `float` / `double` |
-| `string` | `string` | `const char*` |
-| `void` | *(omitted on return)* | `void` |
+- **`use "OtherBlockName";`** *(inside a `file` block)*
+  Declares an explicit dependency on another `file` block in the same `module` (for example, `use "Types";` inside `file "API"`).
+  - **In C++:** Emits `#include "<lowercase(OtherBlockName)>.hpp"` in the generated header.
+  - **In Odin:** Requires no import because all `.odin` files in the same module share one `package`.
+  - **Validation:** Bifrost checks that `"OtherBlockName"` exists in the same module and reports a parse error if it does not.
 
 ---
 
-## Generated Output
+### 2. Declarations Inside a `file` Block
 
-Bifrost writes `<lowercase(block_name)>.odin` and `<lowercase(block_name)>.hpp` **directly into** the `--odin` and `--cpp` directories you pass on the CLI (it does not create nested module subdirectories).
+- **`opaque Name;`** *(Pointer-based opaque object)*
+  Use this when C++ allocates and owns an object on the heap (such as `DaggerRuntime`) and Odin holds an opaque handle to it.
+  - **In Odin:** Emits `Name :: distinct rawptr` and `#assert(size_of(Name) == size_of(rawptr))`. Pass `runtime: Name` directly (or `out: ^Name` for out-parameters).
+  - **In C++:** Emits `struct Name;` in the header, and Bifrost automatically emits `Name*` wherever `Name` is used (and `Name**` for `^Name`). The real `struct Name { ... };` stays private in your `.cpp` file.
 
-### Odin Output (`.odin`)
-- All `file` blocks in a module share `package <lowercase(module_name)>`.
-- Enums are backed by `i32` (`enum i32`) with a `#assert(size_of(Name) == 4)` check to match C++ `int32_t`.
-- If the module specifies a `"lib_path"`, procedures are emitted inside `foreign import <Module> "<lib_path>"` and `foreign <Module> { ... }` with `---`. Otherwise, they are emitted as proc-type declarations.
+- **`handle Name;`** *(Strongly-typed 64-bit value handle)*
+  Use this for pooled or generation-checked IDs (such as `BufferHandle` or `ImageHandle`) passed by value.
+  - **In Odin:** Emits `Name :: distinct u64` and `#assert(size_of(Name) == 8)`.
+  - **In C++:** Emits `enum class Name : uint64_t { Invalid = 0 };` and `static_assert(sizeof(Name) == 8, ...)`.
+
+- **`enum Name { Variant; Variant2 = 10; }`**
+  Explicitly sized to 32 bits in both languages so enum widths never differ across compilers.
+  - **In Odin:** Emits `Name :: enum i32 { ... }` and `#assert(size_of(Name) == 4)`.
+  - **In C++:** Emits `enum class Name : int32_t { ... };` and `static_assert(sizeof(Name) == 4, ...)`.
+
+- **`callback Name(param: Type, ...) [-> RetType];`**
+  Use this to define a C-ABI function pointer type that can be stored inside a `struct` (such as a host logging callback in `HostApi`).
+  - **In Odin:** Emits `Name :: #type proc "c" (param: Type, ...) [-> RetType]`.
+  - **In C++:** Emits `extern "C" typedef RetType (*Name)(Type param, ...);`.
+
+- **`struct Name { field: Type; ... }`**
+  Fields are emitted in source order. Forward declarations (`struct Name;`) are emitted before callbacks in C++ so callbacks can reference structs in the same `file` block.
+  - **In Odin:** Emits `Name :: struct { ... }`.
+  - **In C++:** Emits `struct Name { ... };` along with `static_assert(std::is_standard_layout_v<Name>)` and `static_assert(std::is_trivially_copyable_v<Name>)` to guarantee safe C-ABI layout.
+
+- **`proc name(param: Type, ...) [-> RetType];`**
+  Declares an exported function in the module's library.
+  - **In Odin:** Emits inside `@(link_prefix="<namespace>_") foreign <Module> { ... }` (when `"lib_path"` is set) with `---`, or as `name :: #type proc(...)` when `"lib_path"` is omitted.
+  - **In C++:** Emits inside `extern "C" { ... }` prefixed with `<MODULE>_API` and `<namespace>_<name>(...)` to avoid link-time symbol collisions across modules.
+
+---
+
+### 3. Type Expressions & Built-in Primitives
+
+| SDL Syntax | Odin Output | C++ Output | Notes |
+| :--- | :--- | :--- | :--- |
+| `Name` | `Name` (or mapped) | `Name` (or mapped) | Checks `extern` map, then primitives, then verbatim |
+| `^T` | `^T` | `T*` | Pointer to `T` (recursive, so `^^T` -> `^^T` / `T**`) |
+| `[N]T` | `[N]T` | `T field[N]` (in structs) | Fixed-size array (`N > 0`); valid in struct fields only |
+| `[]T` | `[]T` | `T*` | **Not ABI-compatible across C**: Odin `[]T` is 16 bytes (`{ptr, len}`), while C++ `T*` is 8 bytes (no count parameter is generated) |
+
+| SDL Primitive | Odin | C++ | C ABI Notes |
+| :--- | :--- | :--- | :--- |
+| `bool` | `bool` | `bool` | 1 byte |
+| `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t` | Fixed-width signed integers |
+| `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` | Fixed-width unsigned integers |
+| `f32` / `f64` | `f32` / `f64` | `float` / `double` | IEEE-754 floats |
+| `cstring` | `cstring` | `const char*` | **Use this for C ABI strings** (8 bytes on 64-bit) |
+| `string` | `string` | `const char*` | Legacy alias; note Odin `string` is 16 bytes (`{ptr, len}`), so prefer `cstring` at C boundaries |
+| `rawptr` | `rawptr` | `void*` | Untyped C pointer |
+| `void` | *(omitted on return)* | `void` | Return type only |
+
+---
+
+## C++ DLL Export Macro (`<MODULE>_API`)
+
+Every generated `.hpp` file emits an export/import macro derived from the upper-cased module name (even when `"lib_path"` is omitted in SDL), so the same header works both when building `DaggerCore.dll` and when external C++ code calls into it alongside Odin's `foreign` bindings:
+
+```cpp
+#ifndef RENDERCORE_API
+  #if defined(_WIN32)
+    #ifdef RENDERCORE_EXPORTS
+      #define RENDERCORE_API __declspec(dllexport)
+    #else
+      #define RENDERCORE_API __declspec(dllimport)
+    #endif
+  #else
+    #define RENDERCORE_API
+  #endif
+#endif
+```
+
+- When compiling the DLL implementation in C++, define `<MODULE>_EXPORTS` (e.g., `RENDERCORE_EXPORTS`) so functions are exported.
+- When compiling external C++ consumers, leave it undefined so functions are imported.
+
+---
+
+## Generated Output Preview
+
+From [Example/example.sdl](Example/example.sdl), Bifrost generates `types.odin` + `api.odin` (for Odin) and `types.hpp` + `api.hpp` (for C++):
+
+**Odin (`types.odin` & `api.odin` — both in `package daggercore`):**
 
 ```odin
-package graphics
+// types.odin
+DaggerRuntime :: distinct rawptr
+#assert(size_of(DaggerRuntime) == size_of(rawptr))
 
-// Auto-generated by Bifrost — do not edit
+BufferHandle :: distinct u64
+#assert(size_of(BufferHandle) == 8)
 
-import Vulkan "vendor:vulkan"
-
-PixelFormat :: enum i32 {
-    RGBA8,
-    RGB8,
-    Depth32 = 100,
+DaggerStatus :: enum i32 {
+    Ok = 0,
+    InvalidArgument = 1,
+    UnsupportedVersion = 2,
 }
-#assert(size_of(PixelFormat) == 4)
+#assert(size_of(DaggerStatus) == 4)
 
-foreign import Graphics "system:Graphics.lib"
+LogFn :: #type proc "c" (level: i32, message: cstring, user_data: rawptr)
 
-foreign Graphics {
-    set_viewport :: proc(surface: Vulkan.SurfaceKHR, vp: ^Viewport) -> bool ---
-    clear :: proc(color: u32) ---
+// api.odin
+foreign import DaggerCore "system:DaggerCore.lib"
+
+@(link_prefix="daggercore_")
+foreign DaggerCore {
+    create_runtime :: proc(config: ^RuntimeConfig, host: ^HostApi, out_runtime: ^DaggerRuntime) -> DaggerStatus ---
+    destroy_runtime :: proc(runtime: DaggerRuntime) ---
+    destroy_buffer :: proc(runtime: DaggerRuntime, buffer: BufferHandle) -> DaggerStatus ---
 }
 ```
 
-### C++ Output (`.hpp`)
-- Uses `#pragma once` and `#ifndef <MODULE>_<BLOCK>_H` include guards.
-- Emits a `<MODULE>_API` macro (`__declspec(dllexport)` when `<MODULE>_EXPORTS` is defined on Windows, `__declspec(dllimport)` otherwise).
-- Enums are `enum class Name : int32_t` with `static_assert(sizeof(Name) == 4, ...)`.
-- Structs include `static_assert(std::is_standard_layout_v<Name>)` and `static_assert(std::is_trivially_copyable_v<Name>)` to catch ABI-unsafe types at compile time.
-- Functions are `extern "C"` and prefixed with `<namespace>_` (e.g., `graphics_set_viewport`) to prevent link-time collisions across modules.
+**C++ (`types.hpp` & `api.hpp` — both in `namespace daggercore`):**
 
 ```cpp
-// Auto-generated by Bifrost — do not edit
-#pragma once
-#ifndef GRAPHICS_API_H
-#define GRAPHICS_API_H
+// types.hpp
+struct DaggerRuntime;
+struct HostApi;
+struct RuntimeConfig;
 
-#include <stdint.h>
-#include <type_traits>
-#include "vulkan/vulkan.h"
+enum class BufferHandle : uint64_t { Invalid = 0 };
+static_assert(sizeof(BufferHandle) == 8, "BufferHandle must be 8 bytes");
 
-#ifndef GRAPHICS_API
-  #if defined(_WIN32)
-    #ifdef GRAPHICS_EXPORTS
-      #define GRAPHICS_API __declspec(dllexport)
-    #else
-      #define GRAPHICS_API __declspec(dllimport)
-    #endif
-  #else
-    #define GRAPHICS_API
-  #endif
-#endif
+enum class DaggerStatus : int32_t { Ok = 0, InvalidArgument = 1, UnsupportedVersion = 2 };
+static_assert(sizeof(DaggerStatus) == 4, "DaggerStatus must be 4 bytes");
 
-namespace graphics {
+extern "C" typedef void (*LogFn)(int32_t level, const char* message, void* user_data);
+
+// api.hpp (includes types.hpp via `use "Types";`)
+#include "types.hpp"
 
 extern "C" {
-
-GRAPHICS_API bool graphics_set_viewport(VkSurfaceKHR surface, Viewport* vp);
-GRAPHICS_API void graphics_clear(uint32_t color);
-
-} // extern "C"
-
-} // namespace graphics
-
-#endif // GRAPHICS_API_H
+DAGGERCORE_API DaggerStatus daggercore_create_runtime(RuntimeConfig* config, HostApi* host, DaggerRuntime** out_runtime);
+DAGGERCORE_API void daggercore_destroy_runtime(DaggerRuntime* runtime);
+DAGGERCORE_API DaggerStatus daggercore_destroy_buffer(DaggerRuntime* runtime, BufferHandle buffer);
+}
 ```
 
 ---
@@ -189,21 +221,21 @@ GRAPHICS_API void graphics_clear(uint32_t color);
 Internal/Bifrost/
 ├── README.md
 ├── Example/
-│   └── example.sdl
+│   └── example.sdl             # Complete sample covering all SDL features
 ├── Tests/
 │   └── bifrost_test.odin       # Unit tests for lexer, parser, and Gen
 └── Source/
-    ├── main.odin               # (package main) CLI args, 1 MB arena, pipeline
+    ├── main.odin               # (package main) CLI flags, 1 MB arena, pipeline
     ├── ast/                    # (package ast)
     │   ├── location.odin       # Source_Loc and file:line:col formatting
-    │   └── nodes.odin          # SDL_File, SDL_Module, SDL_Struct, SDL_Enum, SDL_Proc, SDL_Type
+    │   └── nodes.odin          # AST nodes (SDL_Module, SDL_File_Block, etc.)
     ├── lexer/                  # (package lexer)
     │   ├── token.odin          # Token_Kind, Token, keyword lookup
     │   └── lexer.odin          # Single-pass UTF-8 scanner (zero-copy slices)
     ├── parser/                 # (package parser)
     │   ├── parser.odin         # Parser state, cursor, expect(), record_error()
-    │   ├── module.odin         # File, module, directive, and file-block rules
-    │   └── declarations.odin   # Struct, enum, proc, field, and type rules + recovery
+    │   ├── module.odin         # File, module, directive, file-block, and `use` validation
+    │   └── declarations.odin   # opaque, handle, callback, struct, enum, proc, type rules
     └── Gen/                    # (package gen)
         ├── common.odin         # Extern type map builder and file writer
         ├── odin.odin           # Odin binding emitter
@@ -214,6 +246,6 @@ Internal/Bifrost/
 
 ## Memory Model & Error Handling
 
-- **Single 1 MB Arena (`Source/main.odin`):** Tokens, AST nodes, and error messages are all allocated from one `mem.Arena` and freed together at exit via `free_all`. `Token.text` values are zero-copy slices into the loaded source buffer.
+- **Single 1 MB Arena (`Source/main.odin`):** Tokens, AST nodes, and error diagnostics all allocate from one `mem.Arena` and are freed together at exit via `free_all`. `Token.text` values are zero-copy slices into the loaded source buffer.
 - **Multi-Error Recovery (`Source/parser/`):** Parse errors are non-fatal—`expect()` records a `file:line:col: ...` diagnostic without consuming the mismatched token, and `ensure_progress()` guarantees recovery loops always advance on malformed input.
-- **No Partial Output:** If `len(parse_state.errors) > 0`, Bifrost prints all diagnostics to `stderr` and exits with code `1` before writing any `.odin` or `.hpp` files.
+- **No Partial Output:** If `len(parse_state.errors) > 0`, Bifrost prints every diagnostic to `stderr` and exits with code `1` before writing any `.odin` or `.hpp` files.

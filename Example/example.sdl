@@ -1,175 +1,55 @@
 // example.sdl
-// Example SDL file demonstrating all supported Bifrost syntax.
+// Complete example demonstrating all supported Bifrost SDL syntax.
 //
 // Run with:
-//   bifrost Example/example.sdl --odin Generated/Odin --cpp Generated/Cpp
+//   Internal/Bifrost/Bifrost.exe Internal/Bifrost/Example/example.sdl --odin Generated/Odin --cpp Generated/Cpp
 
-// ---------------------------------------------------------------------------
-// Math types shared between Odin and C++
-// ---------------------------------------------------------------------------
+module DaggerCore "system:DaggerCore.lib" {
+    odin_import Vulkan "vendor:vulkan"
+    cpp_include "vulkan/vulkan.h"
 
-module Math {
+    // Map external types that Bifrost does not own.
+    extern VkSurfaceKHR odin "Vulkan.SurfaceKHR" cpp "VkSurfaceKHR"
+    extern VkExtent2D   odin "Vulkan.Extent2D"   cpp "VkExtent2D"
 
-    struct Vec2 {
-        x: f32;
-        y: f32;
+    file "Types" {
+        // Pointer-based opaque object (heap-owned by C++).
+        opaque DaggerRuntime;
+
+        // 64-bit strongly-typed value handle (generation-checked in C++).
+        handle BufferHandle;
+
+        enum DaggerStatus {
+            Ok = 0;
+            InvalidArgument = 1;
+            UnsupportedVersion = 2;
+        }
+
+        // C-ABI function pointer type usable inside structs.
+        callback LogFn(level: i32, message: cstring, user_data: rawptr);
+
+        struct HostApi {
+            abi_version: u32;
+            struct_size: u32;
+            user_data:   rawptr;
+            log:         LogFn;
+        }
+
+        struct RuntimeConfig {
+            abi_version: u32;
+            struct_size: u32;
+            surface:     VkSurfaceKHR;
+            extent:      VkExtent2D;
+            clear_rgba:  [4]f32;
+        }
     }
 
-    struct Vec3 {
-        x: f32;
-        y: f32;
-        z: f32;
+    file "API" {
+        // Explicitly pull in types.hpp in C++ (Odin shares the package automatically).
+        use "Types";
+
+        proc create_runtime(config: ^RuntimeConfig, host: ^HostApi, out_runtime: ^DaggerRuntime) -> DaggerStatus;
+        proc destroy_runtime(runtime: DaggerRuntime);
+        proc destroy_buffer(runtime: DaggerRuntime, buffer: BufferHandle) -> DaggerStatus;
     }
-
-    struct Vec4 {
-        x: f32;
-        y: f32;
-        z: f32;
-        w: f32;
-    }
-
-    struct Mat4 {
-        // Column-major 4x4 matrix stored as a flat array of 16 floats
-        data: [16]f32;
-    }
-
-    struct Rect {
-        x:      i32;
-        y:      i32;
-        width:  u32;
-        height: u32;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Rendering types
-// ---------------------------------------------------------------------------
-
-module Render {
-
-    enum PixelFormat {
-        Unknown;
-        RGBA8    = 1;
-        RGB8     = 2;
-        BGRA8    = 3;
-        Depth32  = 100;
-        Stencil8 = 101;
-    }
-
-    enum BlendMode {
-        None;
-        Alpha;
-        Additive;
-        Multiply;
-    }
-
-    enum PrimitiveTopology {
-        TriangleList;
-        TriangleStrip;
-        LineList;
-        PointList;
-    }
-
-    struct Color {
-        r: u8;
-        g: u8;
-        b: u8;
-        a: u8;
-    }
-
-    struct Texture {
-        id:     u32;
-        width:  u32;
-        height: u32;
-        format: PixelFormat;
-    }
-
-    struct DrawCommand {
-        vertex_offset: u32;
-        index_offset:  u32;
-        index_count:   u32;
-        texture_id:    u32;
-        blend:         BlendMode;
-    }
-
-    // Initialise the renderer. Returns false on failure.
-    proc init(width: u32, height: u32) -> bool;
-
-    // Shut down the renderer and free all GPU resources.
-    proc shutdown();
-
-    // Upload pixel data and return a texture handle.
-    proc create_texture(width: u32, height: u32, format: PixelFormat, pixels: ^u8) -> u32;
-
-    // Release a texture handle created by create_texture.
-    proc destroy_texture(id: u32);
-
-    // Submit a single draw call.
-    proc submit(cmd: ^DrawCommand);
-
-    // Present the current frame to the display.
-    proc present();
-}
-
-// ---------------------------------------------------------------------------
-// Input types
-// ---------------------------------------------------------------------------
-
-module Input {
-
-    enum Key {
-        Unknown = 0;
-        A = 65;
-        B = 66;
-        C = 67;
-        Space   = 32;
-        Enter   = 13;
-        Escape  = 27;
-        Left    = 37;
-        Up      = 38;
-        Right   = 39;
-        Down    = 40;
-    }
-
-    enum MouseButton {
-        Left;
-        Right;
-        Middle;
-    }
-
-    enum EventKind {
-        None;
-        KeyDown;
-        KeyUp;
-        MouseMove;
-        MouseDown;
-        MouseUp;
-        Quit;
-    }
-
-    struct MouseState {
-        x:      i32;
-        y:      i32;
-        dx:     i32;  // delta since last frame
-        dy:     i32;
-        left:   bool;
-        right:  bool;
-        middle: bool;
-    }
-
-    struct Event {
-        kind:   EventKind;
-        key:    Key;
-        button: MouseButton;
-        mouse:  MouseState;
-    }
-
-    // Poll the next pending event. Returns false when the queue is empty.
-    proc poll(out_event: ^Event) -> bool;
-
-    // Returns true if `key` is currently held down.
-    proc is_key_down(key: Key) -> bool;
-
-    // Returns the current mouse position and button state.
-    proc get_mouse(out_state: ^MouseState);
 }
