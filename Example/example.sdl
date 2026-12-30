@@ -46,7 +46,7 @@ module DaggerCore "system:DaggerCore.lib" {
     }
 
     file "API" {
-        // Explicitly pull in types.hpp in C++ (Odin shares the package automatically).
+        // Explicitly pull in Types.hpp in C++ (Odin shares the package automatically).
         use "Types";
 
         proc create_runtime(config: ^RuntimeConfig, host: ^HostApi, out_runtime: ^DaggerRuntime) -> DaggerStatus;

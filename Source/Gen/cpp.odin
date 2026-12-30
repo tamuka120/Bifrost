@@ -190,8 +190,7 @@ emit_cpp_header :: proc(
 		fmt.sbprintf(builder, "#include \"%s\"\n", include_decl.path)
 	}
 	for use_decl in block_uses {
-		lower_block := strings.to_lower(use_decl.block_name, context.temp_allocator)
-		fmt.sbprintf(builder, "#include \"%s.hpp\"\n", lower_block)
+		fmt.sbprintf(builder, "#include \"%s.hpp\"\n", use_decl.block_name)
 	}
 	strings.write_string(builder, "\n")
 

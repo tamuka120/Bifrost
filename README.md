@@ -35,7 +35,7 @@ Bifrost.exe <source.sdl> [--odin <out_dir>] [--cpp <out_dir>]
 Both `--odin` and `--cpp` are optional; omitting a flag skips generating that language.
 
 **Where files are written:**
-Bifrost writes `<lowercase(block_name)>.odin` directly into `--odin <dir>`, and writes `<lowercase(block_name)>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
+Bifrost writes `<BlockName>.odin` directly into `--odin <dir>` (preserving the casing from `file "BlockName"`), and writes `<BlockName>.hpp` plus one shared `bifrost_types.hpp` (containing shared C-ABI helper structs like `BifrostStringView`) directly into `--cpp <dir>`. It creates the target output directory if missing (provided its parent exists) and does **not** create nested `<module>/` subdirectories.
 
 ---
 
@@ -43,7 +43,7 @@ Bifrost writes `<lowercase(block_name)>.odin` directly into `--odin <dir>`, and 
 
 An `.sdl` file contains one or more `module` blocks. Inside a `module`, you declare:
 1. Optional module-wide directives (`odin_import`, `cpp_include`, `extern`).
-2. One or more `file "BlockName" { ... }` blocks, each representing one output file pair (`<block>.odin` and `<block>.hpp`).
+2. One or more `file "BlockName" { ... }` blocks, each representing one output file pair (`<BlockName>.odin` and `<BlockName>.hpp`).
 
 See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 
@@ -64,11 +64,11 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
   Maps an external type that Bifrost does not generate (such as `VkSurfaceKHR`) to its spelling in Odin (`Vulkan.SurfaceKHR`) and C++ (`VkSurfaceKHR`).
 
 - **`file "BlockName" { ... }`**
-  Groups declarations into `<lowercase(BlockName)>.odin` and `<lowercase(BlockName)>.hpp`.
+  Groups declarations into `<BlockName>.odin` and `<BlockName>.hpp` (preserving `BlockName` casing).
 
 - **`use "OtherBlockName";`** *(inside a `file` block)*
   Declares an explicit dependency on another `file` block in the same `module` (for example, `use "Types";` inside `file "API"`).
-  - **In C++:** Emits `#include "<lowercase(OtherBlockName)>.hpp"` in the generated header.
+  - **In C++:** Emits `#include "<OtherBlockName>.hpp"` in the generated header.
   - **In Odin:** Requires no import because all `.odin` files in the same module share one `package`.
   - **Validation:** Bifrost checks that `"OtherBlockName"` exists in the same module, and rejects self-includes (`use "Types";` inside `file "Types"`) and duplicate `use` directives.
 
@@ -155,12 +155,12 @@ Every generated `.hpp` file emits an export/import macro derived from the upper-
 
 ## Generated Output Preview
 
-From [Example/example.sdl](Example/example.sdl), Bifrost generates `types.odin` + `api.odin` (for Odin) and `bifrost_types.hpp` + `types.hpp` + `api.hpp` (for C++):
+From [Example/example.sdl](Example/example.sdl), Bifrost generates `Types.odin` + `API.odin` (for Odin) and `bifrost_types.hpp` + `Types.hpp` + `API.hpp` (for C++):
 
-**Odin (`types.odin` & `api.odin` — both in `package daggercore`):**
+**Odin (`Types.odin` & `API.odin` — both in `package daggercore`):**
 
 ```odin
-// types.odin
+// Types.odin
 DaggerRuntime :: distinct rawptr
 #assert(size_of(DaggerRuntime) == size_of(rawptr))
 
@@ -176,7 +176,7 @@ DaggerStatus :: enum i32 {
 
 LogFn :: #type proc "c" (level: i32, message: cstring, user_data: rawptr)
 
-// api.odin
+// API.odin
 foreign import DaggerCore "system:DaggerCore.lib"
 
 @(link_prefix="daggercore_")
@@ -187,7 +187,7 @@ foreign DaggerCore {
 }
 ```
 
-**C++ (`bifrost_types.hpp`, `types.hpp` & `api.hpp`):**
+**C++ (`bifrost_types.hpp`, `Types.hpp` & `API.hpp`):**
 
 ```cpp
 // bifrost_types.hpp (generated once into --cpp <dir> for all modules)
@@ -200,7 +200,7 @@ static_assert(sizeof(BifrostStringView) == sizeof(void*) * 2, "BifrostStringView
 static_assert(std::is_standard_layout_v<BifrostStringView>, "BifrostStringView must be standard-layout");
 static_assert(std::is_trivially_copyable_v<BifrostStringView>, "BifrostStringView must be trivially copyable");
 
-// types.hpp (namespace daggercore)
+// Types.hpp (namespace daggercore)
 #include "bifrost_types.hpp"
 
 struct DaggerRuntime;
@@ -215,8 +215,8 @@ static_assert(sizeof(DaggerStatus) == 4, "DaggerStatus must be 4 bytes");
 
 extern "C" typedef void (*LogFn)(int32_t level, const char* message, void* user_data);
 
-// api.hpp (includes types.hpp via `use "Types";`)
-#include "types.hpp"
+// API.hpp (includes Types.hpp via `use "Types";`)
+#include "Types.hpp"
 
 extern "C" {
 DAGGERCORE_API DaggerStatus daggercore_create_runtime(RuntimeConfig* config, HostApi* host, DaggerRuntime** out_runtime);

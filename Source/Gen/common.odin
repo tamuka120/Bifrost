@@ -39,7 +39,8 @@ build_extern_map :: proc(
 	return extern_map
 }
 
-// write_output_file writes `contents` to `<out_dir>/<lowercase(base_name)>.<extension>`.
+// write_output_file writes `contents` to `<out_dir>/<base_name>.<extension>`,
+// preserving the casing of `base_name`.
 // On failure, prints an error tagged with `generator_name` to stderr and returns false.
 @(private = "package")
 write_output_file :: proc(
@@ -51,8 +52,7 @@ write_output_file :: proc(
 ) -> bool {
 	os.make_directory(out_dir)
 
-	lower_name := strings.to_lower(base_name, context.temp_allocator)
-	file_name  := fmt.tprintf("%s.%s", lower_name, extension)
+	file_name := fmt.tprintf("%s.%s", base_name, extension)
 	out_path, join_err := filepath.join({out_dir, file_name}, context.temp_allocator)
 	if join_err != nil {
 		fmt.eprintfln("%s: failed to build output path for '%s'", generator_name, file_name)
