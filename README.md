@@ -117,16 +117,16 @@ See [Example/example.sdl](Example/example.sdl) for a complete runnable example.
 | `[N]T` | `[N]T` | `T field[N]` (in structs) | Fixed-size array (`N > 0`); valid in struct fields only |
 | `[]T` | `[]T` | `T*` | **Not ABI-compatible across C**: Odin `[]T` is 16 bytes (`{ptr, len}`), while C++ `T*` is 8 bytes (no count parameter is generated) |
 
-| SDL Primitive | Odin | C++ | C ABI Notes |
-| :--- | :--- | :--- | :--- |
-| `bool` | `bool` | `bool` | 1 byte |
-| `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t` | Fixed-width signed integers |
-| `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` | Fixed-width unsigned integers |
-| `f32` / `f64` | `f32` / `f64` | `float` / `double` | IEEE-754 floats |
-| `cstring` | `cstring` | `const char*` | Non-owning null-terminated C string (8 bytes on 64-bit); caller keeps buffer alive for call duration |
-| `stringview` | `string` | `BifrostStringView` | Non-owning 16-byte `{const char* data, intptr_t len}` C POD slice defined once in `BifrostTypes.hpp` (implicitly converts to `std::string_view` in C++); raw `string` is rejected as a parse error |
-| `rawptr` | `rawptr` | `void*` | Untyped C pointer |
-| `void` | *(omitted on return)* | `void` | Return type only |
+| SDL Primitive                | Odin                         | C++                                              | C ABI Notes                                                                                                                                                                                        |
+| :--------------------------- | :--------------------------- | :----------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bool`                       | `bool`                       | `bool`                                           | 1 byte                                                                                                                                                                                             |
+| `i8` / `i16` / `i32` / `i64` | `i8` / `i16` / `i32` / `i64` | `int8_t` / `int16_t` / `int32_t` / `int64_t`     | Fixed-width signed integers                                                                                                                                                                        |
+| `u8` / `u16` / `u32` / `u64` | `u8` / `u16` / `u32` / `u64` | `uint8_t` / `uint16_t` / `uint32_t` / `uint64_t` | Fixed-width unsigned integers                                                                                                                                                                      |
+| `f32` / `f64`                | `f32` / `f64`                | `float` / `double`                               | IEEE-754 floats                                                                                                                                                                                    |
+| `cstring`                    | `cstring`                    | `const char*`                                    | Non-owning null-terminated C string (8 bytes on 64-bit); caller keeps buffer alive for call duration                                                                                               |
+| `stringview`                 | `string`                     | `BifrostStringView`                              | Non-owning 16-byte `{const char* data, intptr_t len}` C POD slice defined once in `BifrostTypes.hpp` (implicitly converts to `std::string_view` in C++); raw `string` is rejected as a parse error |
+| `rawptr`                     | `rawptr`                     | `void*`                                          | Untyped C pointer                                                                                                                                                                                  |
+| `void`                       | *(omitted on return)*        | `void`                                           | Return type only                                                                                                                                                                                   |
 
 ---
 
